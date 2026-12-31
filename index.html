@@ -46,6 +46,32 @@ button.on{background:#0284c7}
 .item{background:rgba(30,41,59,.9);border-radius:12px;padding:10px;margin-top:8px;font-size:12px;line-height:1.7}
 .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;justify-content:center}
 .sw{width:48px;height:48px;border-radius:50%!important}
+
+/* ===== Upgrade 1: viewport, safe areas, circular controls ===== */
+html,body{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;overscroll-behavior:none}
+canvas#game{width:100vw;height:100vh;height:100dvh;touch-action:none}
+#hud{right:auto;bottom:auto;width:100vw;height:100vh;height:100dvh}
+#title{padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));overflow-y:auto}
+#modal{padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+.pads{pointer-events:auto;touch-action:none;gap:10px}
+.pads button{width:80px;height:80px;border-radius:50%;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(15,23,42,.55);border:2px solid rgba(255,255,255,.45);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.pads #gas{height:80px;background:rgba(21,128,61,.7)}
+.pads #brake{background:rgba(153,27,27,.7)}
+.pads button.on{filter:brightness(1.7);transform:scale(.94)}
+.pads svg{width:34px;height:34px;fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.pads small{font-size:9px;font-weight:800;pointer-events:none}
+#acts{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 108px);display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#rbtn{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#rbtn button{max-width:172px}
+#use{position:static;transform:none;min-width:130px;height:48px}
+#ctx{bottom:calc(env(safe-area-inset-bottom) + 10px);max-width:calc(100% - 390px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+#speed{bottom:calc(env(safe-area-inset-bottom) + 100px);left:max(14px,env(safe-area-inset-left));pointer-events:none}
+@media (orientation:portrait){
+  .pads button,.pads #gas{width:72px;height:72px}
+  .pads{gap:8px}
+  #use{position:static;min-width:130px}
+  #ctx{bottom:calc(env(safe-area-inset-bottom) + 270px);max-width:calc(100% - 16px)}
+}
 </style>
 </head>
 <body>
@@ -66,10 +92,10 @@ button.on{background:#0284c7}
   <div id="banner"></div>
   <canvas id="map" width="248" height="248"></canvas>
   <div id="ctx"></div>
-  <button id="use">🚶 EXIT</button>
+  <div id="acts"><div id="rbtn"></div><button id="use">🚶 EXIT</button></div>
   <div id="speed"></div>
-  <div class="pads" id="steer"><button id="left">◀</button><button id="right">▶</button></div>
-  <div class="pads" id="pedals"><button id="brake">BRAKE<br>/ REV</button><button id="gas">GAS</button></div>
+  <div class="pads" id="steer"><button id="left" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M11 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button><button id="right" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="M5 6l6 6-6 6M13 6l6 6-6 6"/></svg></button></div>
+  <div class="pads" id="pedals"><button id="brake" aria-label="Brake or reverse"><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg><small id="brakeT">REV</small></button><button id="gas" aria-label="Gas or forward"><svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg><small id="gasT">GAS</small></button></div>
 </div>
 <div id="modal"><div id="card"></div></div>
 <div id="toast"></div>
@@ -854,12 +880,33 @@ function updateRoute(){
 
 /* ================= INPUT ================= */
 const input = {left:false,right:false,gas:false,brake:false};
-function releaseInputs(){ for (const k in input){ input[k] = false; $(k).classList.remove('on'); } }
-for (const k in input){
-  const el = $(k), set = v => { input[k] = v; el.classList.toggle('on',v); };
-  el.addEventListener('pointerdown', e=>{ e.preventDefault(); try{ el.setPointerCapture(e.pointerId); }catch(_){} set(true); });
-  ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev, ()=>set(false)));
+const padTouches = new Map();   // pointerId -> {pad, key}
+function syncPads(){
+  const held = new Set([...padTouches.values()].map(t=>t.key));
+  for (const k in input){ input[k] = held.has(k); $(k).classList.toggle('on', input[k]); }
 }
+function releaseInputs(){ padTouches.clear(); for (const k in input){ input[k] = false; $(k).classList.remove('on'); } }
+['steer','pedals'].forEach(id=>{
+  const pad = $(id), keys = [...pad.children].map(b=>b.id);
+  // whichever button centre is nearer wins, so a thumb can slide across
+  const keyAt = x => { const r = pad.getBoundingClientRect(); return keys[x < r.left+r.width/2 ? 0 : 1]; };
+  pad.addEventListener('pointerdown', e=>{ e.preventDefault(); try{ pad.setPointerCapture(e.pointerId); }catch(_){} padTouches.set(e.pointerId, {pad:id, key:keyAt(e.clientX)}); syncPads(); });
+  pad.addEventListener('pointermove', e=>{ const t = padTouches.get(e.pointerId); if (!t) return; const k = keyAt(e.clientX); if (k!==t.key){ t.key = k; syncPads(); } });
+  ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>pad.addEventListener(ev, e=>{ if (padTouches.delete(e.pointerId)) syncPads(); }));
+});
+/* one finger on the open 3D view orbits the camera */
+let camYaw = 0, camPitch = 0, camDrag = null, camIdle = 9, camOwner = null;
+const view = $('game');
+view.addEventListener('pointerdown', e=>{ if (camDrag) return; e.preventDefault(); camDrag = {id:e.pointerId, x:e.clientX, y:e.clientY}; try{ view.setPointerCapture(e.pointerId); }catch(_){} });
+view.addEventListener('pointermove', e=>{
+  if (!camDrag || e.pointerId!==camDrag.id) return;
+  camYaw -= (e.clientX-camDrag.x)*.008; camPitch = Math.max(-.45, Math.min(1.2, camPitch+(e.clientY-camDrag.y)*.005));
+  camDrag.x = e.clientX; camDrag.y = e.clientY; camIdle = 0;
+});
+['pointerup','pointercancel','lostpointercapture'].forEach(ev=>view.addEventListener(ev, e=>{ if (camDrag && e.pointerId===camDrag.id) camDrag = null; }));
+// stop Safari from scrolling or zooming the page (the menus still scroll)
+document.addEventListener('touchmove', e=>{ if (!e.target.closest('#card,#title')) e.preventDefault(); }, {passive:false});
+document.addEventListener('dblclick', e=>e.preventDefault(), {passive:false});
 const KEYS = {ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'gas',KeyW:'gas',ArrowDown:'brake',KeyS:'brake'};
 addEventListener('keydown', e=>{ if (e.code==='KeyE' && !e.repeat) $('use').click(); if (KEYS[e.code]){ input[KEYS[e.code]] = true; e.preventDefault(); } });
 addEventListener('keyup', e=>{ if (KEYS[e.code]) input[KEYS[e.code]] = false; });
@@ -886,10 +933,12 @@ function setQuality(q){
   resize();
 }
 function resize(){
-  renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth/innerHeight; camera.fov = camera.aspect<1?74:60; camera.updateProjectionMatrix();
+  const w = $('game').clientWidth || innerWidth, h = $('game').clientHeight || innerHeight; renderer.setSize(w, h, false); camera.aspect = w/h; camera.fov = camera.aspect<1?74:60; camera.updateProjectionMatrix();
   const t = $('top').offsetHeight; if (t) document.documentElement.style.setProperty('--top', `calc(max(6px, env(safe-area-inset-top)) + ${t+6}px)`);
 }
 addEventListener('resize', resize);
+addEventListener('orientationchange', ()=>setTimeout(resize, 300));
+if (window.visualViewport) visualViewport.addEventListener('resize', resize);
 $('bQ').onclick = ()=>setQuality((quality+1)%3);
 document.querySelectorAll('#gfx button').forEach(b=>b.onclick = ()=>setQuality(+b.dataset.q));
 $('play').onclick = ()=>{ initAudio(); running = true; $('title').style.display = 'none'; $('hud').style.display = 'block'; updateHud(); resize(); };
@@ -969,7 +1018,7 @@ function ambient(dt){
 
 /* ================= HUD ================= */
 let ctxSig = '', ctxFns = [], hudT = 0;
-$('ctx').addEventListener('click', e=>{ const b = e.target.closest('[data-c]'); if (b && !modalOpen){ sfx('tap'); const f = ctxFns[b.dataset.c]; ctxSig = ''; hudT = 0; f(); } });
+['ctx','rbtn'].forEach(id=>$(id).addEventListener('click', e=>{ const b = e.target.closest('[data-c]'); if (b && !modalOpen){ sfx('tap'); const f = ctxFns[b.dataset.c]; ctxSig = ''; hudT = 0; f(); } }));
 function updateHud(){
   $('cash').textContent = '💵 '+money(S.cash);
   $('xp').textContent = `⭐ Lv ${level()} · ${S.xp} XP`;
@@ -978,10 +1027,14 @@ function updateHud(){
   if (driving){ $('use').textContent = '🚶 EXIT'; useFn = exitVehicle; $('use').disabled = unloading; }
   else { $('use').textContent = '🚪 ENTER'; useFn = enter ? enter[2] : ()=>toast('Walk up to a car or your truck'); $('use').disabled = false; $('use').style.opacity = enter?1:.55; list = list.filter(a=>a!==enter); }
   if (driving) $('use').style.opacity = 1;
-  $('gas').textContent = driving?'GAS':'WALK'; $('brake').innerHTML = driving?'BRAKE<br>/ REV':'BACK';
+  $('gasT').textContent = driving?'GAS':'WALK'; $('brakeT').textContent = driving?'REV':'BACK';
   const sig = list.map(a=>a[0]).join('|');
   ctxFns = list.map(a=>a[2]);
-  if (sig!==ctxSig){ ctxSig = sig; $('ctx').innerHTML = list.map((a,i)=>`<button class="${a[1]}" data-c="${i}">${a[0]}</button>`).join(''); }
+  if (sig!==ctxSig){
+    ctxSig = sig;
+    const html = right => list.map((a,i)=>/ramp|lock/i.test(a[0])===right ? `<button class="${a[1]}" data-c="${i}">${a[0]}</button>` : '').join('');
+    $('rbtn').innerHTML = html(true); $('ctx').innerHTML = html(false);
+  }
   const sold = S.cars.find(c=>c.sold);
   let msg;
   if (unloading) msg = 'Unloading…';
@@ -1010,18 +1063,24 @@ function drawMap(){
 /* ================= CAMERA & LOOP ================= */
 const camPos = new THREE.Vector3(10,10,10), look = new THREE.Vector3(), want = new THREE.Vector3(), at = new THREE.Vector3();
 function updateCamera(dt){
-  const m = me(), sx = Math.sin(m.h), cz = Math.cos(m.h), t = driving==='truck';
+  const m = me(), t = driving==='truck';
+  if (camOwner!==driving){ camOwner = driving; camYaw = camPitch = 0; }
+  camIdle += dt;
+  if (!camDrag && camIdle>.8 && driving && m.v>1){   // ease back behind the vehicle when driving forward
+    const k = Math.min(1, dt*2.5); camYaw = Math.atan2(Math.sin(camYaw), Math.cos(camYaw))*(1-k); camPitch *= 1-k;
+  }
+  const sx = Math.sin(m.h+camYaw), cz = Math.cos(m.h+camYaw);
   const workC = job ? job.c : (modalOpen==='paint'||modalOpen==='tune') ? S.cars.find(inBay) : null;
   if (workC){ const a = performance.now()*.00025+2.4; want.set(workC.x+Math.sin(a)*5.4, 3.4, workC.z+Math.cos(a)*5.4); at.set(workC.x, modalOpen?-.3:.7, workC.z); }
   else if (camHood){
     const f = t?7:driving?.3:.25, y = t?3.1:driving?1.55+P.y:1.9;
-    want.set(m.x+sx*f, y, m.z+cz*f); at.set(m.x+sx*20, y-1.2, m.z+cz*20);
+    want.set(m.x+Math.sin(m.h)*f, y, m.z+Math.cos(m.h)*f); at.set(want.x+sx*20, y-1.2-camPitch*9, want.z+cz*20);
   } else {
-    const back = t?16:driving?9:5.5, y = t?8:driving?4.5+P.y:3.4;
+    const back = t?16:driving?9:5.5, y = Math.max(1.2, (t?8:driving?4.5+P.y:3.4) + camPitch*(t?10:6));
     want.set(m.x-sx*back, y, m.z-cz*back);
     if (colliders.some(b=>b.hw>2 && Math.abs(want.x-b.x)<b.hw+1.5 && Math.abs(want.z-b.z)<b.hd+1.5)) want.y = Math.max(want.y, 14); at.set(m.x+sx*3, t?1.5:1.1, m.z+cz*3);
   }
-  const k = camHood && !workC ? 1 : Math.min(1,dt*5);
+  const k = camHood && !workC ? 1 : Math.min(1, dt*(camDrag?14:5));
   camPos.lerp(want,k); look.lerp(at,k); camera.position.copy(camPos); camera.lookAt(look);
   sun.position.set(camPos.x+30, 60, camPos.z+20); sun.target.position.set(camPos.x,0,camPos.z);
 }
