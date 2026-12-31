@@ -77,6 +77,25 @@ canvas#game{width:100vw;height:100vh;height:100dvh;touch-action:none}
 #joy{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 12px);width:136px;height:136px;border-radius:50%;background:rgba(15,23,42,.4);border:2px solid rgba(255,255,255,.4);pointer-events:auto;touch-action:none;display:none}
 #knob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;background:rgba(255,255,255,.6);border:2px solid #fff;box-shadow:0 3px 12px rgba(0,0,0,.45);pointer-events:none}
 #joy.run{border-color:#4ade80}
+
+/* ===== Upgrade 2: asking price ===== */
+.price{display:block;width:100%;height:48px;margin-top:6px;border-radius:10px;border:2px solid #38bdf8;background:#0b1220;color:#fff;font-size:20px;font-weight:800;text-align:center;user-select:text;-webkit-user-select:text;touch-action:manipulation}
+
+/* ===== Upgrade 3: day clock + office PC ===== */
+#clock{border:1px solid #fde68a;color:#fef08a;font-variant-numeric:tabular-nums}
+#card.pc{background:#0b1220}
+@media (orientation:landscape) and (max-width:900px){#top{gap:4px}#top .pill{padding:8px 6px;font-size:11px}#top button{padding:8px 6px;font-size:11px;min-width:40px}}
+@media (orientation:landscape){#card.pc{width:min(520px,70%)}}
+@media (orientation:portrait){#card.pc{max-height:82%}}
+.url{margin-top:4px;background:#1e293b;border-radius:999px;padding:6px 12px;font-size:12px;color:#86efac;font-weight:700}
+.tabs{display:flex;gap:4px;margin-top:8px}
+.tabs button{flex:1;padding:6px 4px;border-radius:10px}
+.cars{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
+.cars th{color:#94a3b8;text-align:left;font-weight:700;padding:4px 3px}
+.cars td{padding:6px 3px;border-top:1px solid #334155;vertical-align:middle}
+.cars td.act{border-top:0;padding-top:0}
+.cars td.act button{width:100%}
+#card input[type=range]{width:100%;height:44px;touch-action:manipulation}
 </style>
 </head>
 <body>
@@ -89,7 +108,7 @@ canvas#game{width:100vw;height:100vh;height:100dvh;touch-action:none}
 </div>
 <div id="hud">
   <div id="top">
-    <span class="pill" id="cash"></span><span class="pill" id="xp"></span><span id="sp"></span>
+    <span class="pill" id="clock"></span><span class="pill" id="cash"></span><span class="pill" id="xp"></span><span id="sp"></span>
     <button id="bGps">🗺 GPS</button><button id="bGar">🚗 Cars</button>
     <button id="bCam">🎥 Chase</button><button id="bAuto">Auto-Gas: OFF</button>
     <button id="bQ"></button><button id="bSnd">🔊</button>
@@ -544,7 +563,7 @@ function btn(text, fn, cls='', off=false){ actions.push(fn); return `<button cla
 $('card').addEventListener('click', e=>{ const b = e.target.closest('[data-a]'); if (b){ sfx('tap'); actions[b.dataset.a](); } });
 function show(name, title, html){
   const fresh = modalOpen !== name; modalOpen = name; releaseInputs();
-  const top = $('card').scrollTop;
+  const top = $('card').scrollTop; $('card').classList.toggle('pc', name==='pc');
   $('card').innerHTML = `<h2><span>${title}</span>${btn('✕', closeModal)}</h2>${html}`;
   $('modal').style.display = 'flex'; $('card').scrollTop = fresh ? 0 : top;
 }
@@ -660,7 +679,7 @@ const wrench = new THREE.Group(); wrench.visible = false; scene.add(wrench);
 box(.12,.8,.08, M.chrome, 0,0,0, wrench); mesh(new THREE.TorusGeometry(.17,.07,8,16,Math.PI*1.5), M.chrome, 0,.5,0, wrench); bake(wrench);
 function startJob(type, c, cost){
   if (S.cash<cost) return toast('Not enough cash');
-  S.cash -= cost; job = {type, c, t:0, dur:2.8, from:c.dirt}; sfx(type==='wash'?'spray':'ramp'); save();
+  S.cash -= cost; c.spent = (c.spent||0)+cost; job = {type, c, t:0, dur:2.8, from:c.dirt}; sfx(type==='wash'?'spray':'ramp'); save();
 }
 function tickJob(dt){
   mist.tick(dt, 3); sparks.tick(dt, 11);
@@ -682,51 +701,234 @@ function tickJob(dt){
 const repairCost = c => Math.round((200-c.engine-c.body)*CATALOG[c.model].base*.0016/100)*100;
 function openPaint(c){
   show('paint','🎨 Repaint — $800', `<div class="item">Metallic clear-coat · Cash ${money(S.cash)}</div><div class="row">${SWATCHES.slice(0,8).map(col=>{
-    actions.push(()=>{ if (S.cash<800 || col===c.color) return; S.cash -= 800; c.color = col; c.painted = true; refreshCar(c); sfx('spray'); save(); openPaint(c); });
+    actions.push(()=>{ if (S.cash<800 || col===c.color) return; S.cash -= 800; c.spent = (c.spent||0)+800; c.color = col; c.painted = true; refreshCar(c); sfx('spray'); save(); openPaint(c); });
     return `<button class="sw" style="background:${col}" data-a="${actions.length-1}"></button>`; }).join('')}</div>`);
 }
 function openTune(c){
-  const part = (text,key,cost)=>btn(`${text} ${c[key]?'✓':money(cost)}`, ()=>{ S.cash -= cost; c[key] = true; refreshCar(c); sfx('ramp'); save(); openTune(c); }, '', c[key]||S.cash<cost);
+  const part = (text,key,cost)=>btn(`${text} ${c[key]?'✓':money(cost)}`, ()=>{ S.cash -= cost; c.spent = (c.spent||0)+cost; c[key] = true; refreshCar(c); sfx('ramp'); save(); openTune(c); }, '', c[key]||S.cash<cost);
   show('tune','🏁 Tune '+CATALOG[c.model].name, `<div class="item">Value <b>${money(value(c))}</b> · Cash ${money(S.cash)}</div><div class="row">${part('Carbon wing','spoiler',2500)}${part('Forged rims','rims',3000)}${part('Twin-turbo','turbo',9000)}</div>`);
 }
 
-/* ================= SHOWROOM BUYERS ================= */
-const buyers = {};  // car id -> {p, state:'walk'|'wait'|'leave', price, house, rounds}
-function removeBuyer(id){ const b = buyers[id]; if (b){ scene.remove(b.p); b.p.traverse(o=>{ if (o.geometry) o.geometry.dispose(); }); delete buyers[id]; } }
-function walkTo(p, x, z, dt, sp=3){
+/* ================= SHOWROOM: asking price + staggered 4-buyer waves ================= */
+const buyers = {};            // buyer key -> customer on the lot
+const waves = {};             // car id -> {n: how many have arrived, t: seconds to next, types}
+let buyerKey = 0;
+const DOOR = {x:30, z:6.5};   // sidewalk entrance beside the road
+const GAPS = [[8,12],[18,25],[25,35],[35,45]];
+const QUEUE = [[2.1,1.3],[-2.1,1.3],[2.1,-1.3],[-2.1,-1.3]];   // four spots around the car
+const TYPES = {
+  low:     {tag:'Lowballer',     open:[.55,.70], max:[.65,.80]},
+  bargain: {tag:'Bargain hunter',open:[.76,.86], max:[.86,.96]},
+  fair:    {tag:'Fair buyer',    open:[.90,.98], max:[.98,1.07]},
+  serious: {tag:'Serious buyer', open:[.98,1.03],max:[1.08,1.20]}
+};
+const BNAMES = ['Aman','Priya','Rohit','Sara','Vikram','Neha','Kabir','Zoya','Arjun','Meera','Dev','Tara','Farhan','Isha'];
+const spentOn = c => c.spent || 0;
+const costOf = c => c.paid + spentOn(c);
+const listed = c => !!c.ask && !c.sold && c!==driving && c!==cargo && padOf(c)>=0 && c.dirt<=40;
+const buyersOf = id => Object.values(buyers).filter(b=>b.carId===id && b.state!=='leave');
+function removeBuyer(key){ const b = buyers[key]; if (b){ scene.remove(b.p); b.p.traverse(o=>{ if (o.isMesh) o.geometry.dispose(); if (o.isSprite){ o.material.map.dispose(); o.material.dispose(); } }); delete buyers[key]; } }
+function sendHome(b){ if (b.state==='leave') return; b.state = 'leave'; b.path = [...b.back]; }
+function dismiss(id){ buyersOf(id).forEach(sendHome); delete waves[id]; }
+function walkTo(p, x, z, dt, sp=3.2){
   const dx = x-p.position.x, dz = z-p.position.z, d = Math.hypot(dx,dz);
   if (d<.15){ animate(p,0,dt); return true; }
   const m = Math.min(d, sp*dt); p.position.x += dx/d*m; p.position.z += dz/d*m; p.rotation.y = Math.atan2(dx,dz); animate(p,sp,dt); return false;
 }
+function spawnBuyer(c, type){
+  const k = TYPES[type], v = value(c);
+  const max = Math.round(v*rnd(...k.max)/100)*100;
+  // the serious buyer comes close to your price when it is reasonable
+  let offer = type==='serious' ? (c.ask<=max ? c.ask*rnd(.96,1) : max*rnd(.9,.95)) : Math.min(v*rnd(...k.open), c.ask*.95, max);
+  offer = Math.min(c.ask, Math.round(offer/100)*100);
+  const used = new Set(buyersOf(c.id).map(b=>b.slot)); let slot = 0; while (used.has(slot)) slot++;
+  const [lx,lz] = QUEUE[slot], sn = Math.sin(c.h), cs = Math.cos(c.h);
+  const at = (x,z) => ({x:c.x+x*cs+z*sn, z:c.z-x*sn+z*cs});
+  const spot = at(lx,lz), side = at(Math.sign(lx)*3.6, lz), lane = {x:side.x, z:8.5};
+  const p = person(pick(['#f1f5f9','#f59e0b','#10b981','#ec4899','#6366f1']), pick(['#7c2d12','#1e293b','#3f6212']), '#0f172a');
+  p.position.set(DOOR.x, .06, DOOR.z); scene.add(p);
+  const used2 = new Set(Object.values(buyers).map(b=>b.name)), name = pick(BNAMES.filter(n=>!used2.has(n)));
+  const l = label(name+' · BUYER','#4ade80',2.2); l.position.y = 2.4; p.add(l);
+  const key = ++buyerKey;
+  buyers[key] = {key, p, carId:c.id, slot, name, type, offer, max, patience:3, state:'walk', path:[lane,side,spot], back:[side,lane,DOOR], house:Math.floor(Math.random()*HOUSES.length)};
+}
 function tickBuyers(dt){
-  for (const id in buyers){
-    const b = buyers[id], c = S.cars.find(x=>x.id===+id);
-    if (b.state==='leave' || !c){ b.state = 'leave'; if (walkTo(b.p,30,56,dt)) removeBuyer(id); continue; }
-    if (padOf(c)<0 || c===driving || c===cargo || c.dirt>40){ removeBuyer(id); continue; }
-    if (walkTo(b.p, c.x+2.1, c.z+1.4, dt) ){
-      b.p.rotation.y = -Math.PI/2;
-      if (b.state==='walk'){ b.state = 'wait'; toast(`${HOUSES[b.house].n} is looking at your ${CATALOG[c.model].name}. EXIT and talk!`); }
+  S.cars.forEach(c=>{
+    if (!listed(c)){ if (waves[c.id]) dismiss(c.id); return; }
+    let w = waves[c.id];
+    if (!w) w = waves[c.id] = {n:0, t:rnd(...GAPS[0]), types:Object.keys(TYPES).sort(()=>Math.random()-.5)};
+    if (w.n<4){
+      if ((w.t -= dt)<=0){ spawnBuyer(c, w.types[w.n]); w.n++; if (w.n<4) w.t = rnd(...GAPS[w.n]); }
+    } else if (!buyersOf(c.id).length) delete waves[c.id];      // everyone handled: a fresh wave follows
+  });
+  for (const key in buyers){
+    const b = buyers[key], c = S.cars.find(x=>x.id===b.carId);
+    if (!c) sendHome(b);
+    const t = b.path[0];
+    if (t){
+      if (walkTo(b.p, t.x, t.z, dt)) b.path.shift();
+      if (!b.path.length){
+        if (b.state==='leave') removeBuyer(key);
+        else { b.state = 'wait'; b.p.rotation.y = Math.atan2(c.x-b.p.position.x, c.z-b.p.position.z); toast(`${b.name} is waiting at your ${CATALOG[c.model].name}`); }
+      }
     }
   }
-  S.cars.forEach(c=>{
-    if (c.sold || buyers[c.id] || c===driving || padOf(c)<0 || c.dirt>40) return;
-    c.wait = (c.wait===undefined?rnd(3,6):c.wait) - dt;
-    if (c.wait>0) return;
-    delete c.wait;
-    const p = person('#f1f5f9','#7c2d12','#0f172a'); p.position.set(30,.06,55); scene.add(p);
-    const l = label('BUYER','#4ade80',1.8); l.position.y = 2.4; p.add(l);
-    buyers[c.id] = {p, state:'walk', house:Math.floor(Math.random()*HOUSES.length), price:Math.round(value(c)*rnd(.98,1.15)/100)*100, rounds:0};
-  });
 }
-function openBuyer(c){
-  const b = buyers[c.id]; if (!b) return closeModal();
-  const leave = m => { b.state = 'leave'; c.wait = rnd(7,12); closeModal(); toast(m); };
-  const ask = (pct,chance)=>btn(`Ask +${pct}%`, ()=>{
-    if (Math.random()<chance){ b.price = Math.round(b.price*(1+pct/100)/100)*100; b.rounds++; toast('“Okay, deal is still on.”'); openBuyer(c); }
-    else { sfx('no'); leave('“Too expensive!” The buyer left.'); }
-  }, 'y', b.rounds>=2);
-  show('buyer','💬 '+HOUSES[b.house].n, `<div class="item">“I like this ${CATALOG[c.model].name}. I can pay <b style="font-size:18px">${money(b.price)}</b>.”<br>Your cost ${money(c.paid)} · Value ${money(value(c))}</div>
-    <div class="row">${btn('Accept deal', ()=>{ c.sold = {house:b.house, price:b.price}; b.state = 'leave'; refreshCar(c); sfx('cash'); save(); closeModal(); toast('SOLD — READY FOR DELIVERY'); }, 'g')}${ask(5,.7)}${ask(12,.35)}${btn('Decline', ()=>leave('Offer declined.'))}</div>`);
+const priceBox = (id,v) => {
+  const step = n => { actions.push(()=>{ const el = $(id); el.value = Math.max(0, (Math.round(+el.value)||0)+n); }); return `<button data-a="${actions.length-1}">${n<0?'−':'+'}$500</button>`; };
+  return `<input class="price" id="${id}" type="number" inputmode="numeric" min="0" step="any" value="${v}"><div class="row">${step(-500)}${step(500)}</div>`;
+};
+function openPrice(c){
+  const cost = costOf(c), v = value(c), dirty = c.dirt>40;
+  show('price','💲 Asking price', `<div class="item"><b>${CATALOG[c.model].name}</b> · market value ${money(v)}<br>Purchase ${money(c.paid)} + work (wash, repair, paint, tune) ${money(spentOn(c))}<br><b>Break-even: ${money(cost)}</b></div>
+    <div class="item">Your asking price ($)${priceBox('ask', c.ask || Math.round(v*1.08/100)*100)}<div id="profit" style="text-align:center;margin-top:6px"></div></div>
+    ${dirty?'<div class="item">⚠ Wash it first: buyers will not come above 40% dirt.</div>':''}
+    <div class="row">${btn(c.ask?'UPDATE PRICE':'LIST FOR SALE', ()=>setAsk(c, $('ask').value), 'g', dirty)}${c.ask?btn('Remove listing', ()=>{ delete c.ask; dismiss(c.id); save(); closeModal(); toast('Listing removed'); }):''}</div>`);
+  showProfit(cost);
+  $('ask').oninput = ()=>showProfit(cost);
+  $('card').dataset.cost = cost;
+}
+function showProfit(cost){
+  const el = $('profit'); if (!el) return;
+  const d = (Math.round(+$('ask').value)||0)-cost;
+  el.innerHTML = `<b style="color:${d<0?'#f87171':'#4ade80'}">${d<0?'Loss':'Profit'} at this price: ${money(Math.abs(d))}</b>`;
+}
+$('card').addEventListener('click', ()=>{ if (modalOpen==='price') showProfit(+$('card').dataset.cost); });
+function setAsk(c, raw){
+  const v = Math.round(+raw);
+  if (!(v>=1 && v<=100000000)) return toast('Type a price first');
+  const isNew = !c.ask; c.ask = v;
+  buyersOf(c.id).forEach(b=>b.offer = Math.min(b.offer, v));
+  save(); closeModal(); toast(isNew?`Listed for ${money(v)}. Customers are on the way.`:'Price updated to '+money(v));
+}
+function openBuyer(key){
+  const b = buyers[key], c = b && S.cars.find(x=>x.id===b.carId);
+  if (!b || !c || b.state!=='wait' || c.sold) return closeModal();
+  const cost = costOf(c), alive = () => buyers[key] && b.state==='wait' && !c.sold;
+  const deal = price => { c.sold = {house:b.house, price}; delete c.ask; dismiss(c.id); refreshCar(c); sfx('cash'); save(); closeModal(); toast('SOLD — READY FOR DELIVERY'); };
+  show('buyer'+key, '💬 '+b.name+' · '+TYPES[b.type].tag, `<div class="item">“I can pay <b style="font-size:19px;color:${b.offer<cost?'#f87171':'#4ade80'}">${money(b.offer)}</b> for this ${CATALOG[c.model].name}.”<br>Your asking price ${money(c.ask)} · Break-even ${money(cost)}${b.offer<cost?'<br>⚠ This offer is below what you spent.':''}<br>Patience ${'●'.repeat(b.patience)}</div>
+    <div class="row">${btn('Accept '+money(b.offer), ()=>{ if (alive()) deal(b.offer); }, 'g')}${btn('Reject', ()=>{ if (alive()) sendHome(b); closeModal(); toast(b.name+' walked away'); })}</div>
+    <div class="item">Counter-offer ($)${priceBox('counter', c.ask)}<div class="row">${btn('SEND COUNTER', ()=>{
+      if (!alive()) return closeModal();
+      const v = Math.round(+$('counter').value);
+      if (!(v>0)) return toast('Type a counter price');
+      if (v<=b.max) return deal(v);
+      b.patience--; sfx('no');
+      if (b.patience<=0 || v>b.max*1.25){ sendHome(b); closeModal(); return toast(b.name+': “Too expensive.” and left'); }
+      b.offer = Math.min(v, Math.round((b.offer+b.max)/2/100)*100); toast(b.name+' raises to '+money(b.offer)); openBuyer(key);
+    }, 'y')}</div></div>`);
+}
+
+/* ================= OFFICE BUILDING (next to the showroom pads) ================= */
+const OFF = {x:57, z:16, hw:6, hd:5};
+const PC = {x:60.2, z:16}, BED = {x:60.4, z:12.6};
+const inOffice = (x,z,m=0) => Math.abs(x-OFF.x)<OFF.hw+m && Math.abs(z-OFF.z)<OFF.hd+m;
+const officeRoof = new THREE.Group(); scene.add(officeRoof);
+const signTex = (()=>{ const c = document.createElement('canvas'); c.width = 1024; c.height = 160; const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t; })();
+function paintSign(){
+  const g = signTex.image.getContext('2d'); g.fillStyle = '#0b1220'; g.fillRect(0,0,1024,160); g.strokeStyle = '#38bdf8'; g.lineWidth = 12; g.strokeRect(6,6,1012,148);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 82px sans-serif'; g.fillText(S.sign || 'APEX AUTO DEALER', 512, 84, 970); signTex.needsUpdate = true;
+}
+(function office(){
+  const W = new THREE.Group(); scene.add(W);
+  const B = (w,h,d,mat,x,y,z) => box(w,h,d,mat,x,y,z,W,false);
+  const wall = std('#e2e8f0'), trim = std('#1e3a5f'), wood = std('#8b5a2b'), H = 3.8;
+  const {x, z, hw, hd} = OFF, west = x-hw, east = x+hw;
+  const solid = (cx,cz,a,b) => colliders.push({x:cx,z:cz,hw:a,hd:b});
+  B(hw*2,.08,hd*2, std('#b08968'), x,.04,z);
+  B(2.2,.07,3, std('#64748b'), west-1.1,.035,z);                       // doorstep
+  [z-hd, z+hd].forEach(wz=>{ B(hw*2+.3,H,.3, wall, x,H/2,wz); solid(x,wz,hw,.15);
+    [-3,1.5].forEach(dx=>{ B(2.6,1.5,.36, M.glass, x+dx,2.1,wz); B(2.8,.12,.42, trim, x+dx,1.29,wz); }); });
+  B(.3,H,hd*2, wall, east,H/2,z); solid(east,z,.15,hd);
+  [-1,1].forEach(k=>{                                                   // front wall with a 3 m doorway
+    const cz = z+k*(1.5+(hd-1.5)/2);
+    B(.3,H,hd-1.5, wall, west,H/2,cz); solid(west,cz,.15,(hd-1.5)/2);
+    B(.36,1.8,2, M.glass, west,2,cz); B(.4,H,.18, trim, west,H/2,z+k*1.55);
+  });
+  B(.34,H-2.9,3, trim, west,2.9+(H-2.9)/2,z);
+  // desk, monitor, chair
+  B(1.3,.1,2.6, wood, 61.6,1.02,PC.z); [-1.15,1.15].forEach(dz=>B(1.1,1,.1, wood, 61.6,.5,PC.z+dz)); solid(61.6,PC.z,.65,1.3);
+  B(.12,.3,.12, M.carbon, 61.9,1.2,PC.z); B(.1,.85,1.35, M.carbon, 61.9,1.75,PC.z);
+  B(.45,.05,.9, M.carbon, 61.3,1.09,PC.z);
+  B(.7,.12,.7, trim, 60.7,.62,PC.z); B(.12,.8,.7, trim, 60.35,1.05,PC.z); B(.12,.55,.12, M.chrome, 60.7,.34,PC.z);
+  // sleep bed in the corner
+  B(2.8,.45,1.7, wood, BED.x+.9,.3,BED.z-.6); B(2.7,.22,1.6, std('#1d4ed8'), BED.x+.9,.63,BED.z-.6);
+  B(.6,.18,1.3, std('#f8fafc'), BED.x+1.9,.82,BED.z-.6); B(.12,1.1,1.7, wood, BED.x+2.35,.6,BED.z-.6);
+  solid(BED.x+.9,BED.z-.6,1.4,.85);
+  bake(W);
+  const scr = document.createElement('canvas'); scr.width = 256; scr.height = 160;
+  const g = scr.getContext('2d'); g.fillStyle = '#0ea5e9'; g.fillRect(0,0,256,160); g.fillStyle = '#fff'; g.fillRect(12,14,232,30); g.fillStyle = '#0f172a'; g.font = 'bold 19px sans-serif'; g.textAlign = 'center'; g.fillText('www.ApexDealer.com',128,35);
+  ['#1e293b','#14532d','#7c2d12'].forEach((c,i)=>{ g.fillStyle = c; g.fillRect(14+i*78,60,70,82); });
+  const st = new THREE.CanvasTexture(scr); st.encoding = THREE.sRGBEncoding;
+  const screen = mesh(new THREE.PlaneGeometry(1.22,.74), new THREE.MeshBasicMaterial({map:st}), 61.84,1.75,PC.z, scene,false); screen.rotation.y = -Math.PI/2;
+  // roof and sign are a separate group so they can be hidden while you are inside
+  box(hw*2+.6,.3,hd*2+.6, std('#334155'), x,H+.15,z, officeRoof,false);
+  box(.25,1.7,8.6, trim, west+.2,H+1.15,z, officeRoof,false);
+  bake(officeRoof);
+  paintSign();
+  [-1,1].forEach(k=>{ const m = mesh(new THREE.PlaneGeometry(8.4,1.32), new THREE.MeshBasicMaterial({map:signTex}), west+.2+k*.14,H+1.2,z, officeRoof,false); m.rotation.y = k*Math.PI/2; });
+})();
+
+/* ================= DAY CLOCK, WEEKLY BILLS, BED ================= */
+const DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+const RENT = 1500, UPKEEP = 200, LOAN_WEEKS = 10, MIN_PER_SEC = 2;
+S.day = S.day || 1; if (S.min===undefined) S.min = 480; S.due = S.due || 0;
+const clockText = () => { const m = Math.floor(S.min), h = Math.floor(m/60); return `${DAYS[(S.day-1)%7]} - ${S.day} / ${String(h%12||12).padStart(2,'0')}:${String(m%60).padStart(2,'0')} ${h<12?'am':'pm'}`; };
+const billList = () => [['Office Rent',RENT], ['Bank Loan', S.loan ? Math.min(S.loan.weekly,S.loan.left) : 0], [`Car Upkeep (${S.cars.length} × ${money(UPKEEP)})`, S.cars.length*UPKEEP], ...(S.due?[['Unpaid from before',S.due]]:[])];
+function payBills(){
+  const total = billList().reduce((t,b)=>t+b[1],0), paid = Math.max(0,Math.min(S.cash,total));
+  S.cash -= paid; S.due = total-paid;                     // what you cannot pay carries to next Monday
+  if (S.loan){ S.loan.left -= Math.min(S.loan.weekly,S.loan.left); if (S.loan.left<=0) delete S.loan; }
+  S.lastBill = {day:S.day, paid};
+  toast(`Monday bills: -${money(paid)}`+(S.due?` · ${money(S.due)} still owed`:''));
+}
+function advanceClock(mins){
+  S.min += mins;
+  while (S.min>=1440){ S.min -= 1440; S.day++; if ((S.day-1)%7===0) payBills(); save(); }
+}
+function sleep(){
+  if (S.min>=480) advanceClock(1440-S.min+480); else S.min = 480;   // always wakes at the next 08:00
+  save(); sfx('tap'); toast('Good morning. '+clockText());
+}
+
+/* ================= OFFICE PC: www.ApexDealer.com ================= */
+let pcTab = 'cars', loanAmt = 10000;
+const carYear = c => 2016+(c.id*7+c.model.length)%10;
+const carKm = c => 4000+(c.id*7919+c.model.charCodeAt(0)*131)%68000;
+const carState = c => c===cargo||c===driving ? 'In Transit' : inBay(c) ? 'In Workshop' : c.ask&&!c.sold ? 'On Sale' : 'At Lot';
+function pcCars(){
+  const rows = S.cars.map(c=>{
+    const can = padOf(c)>=0 && !c.sold && c!==driving && c!==cargo;
+    const text = c.sold ? 'Sold: awaiting delivery' : !can ? 'Move to a pad to list' : c.ask ? 'Update listing · '+money(c.ask) : 'Set sale listing';
+    return `<tr><td><b>${CATALOG[c.model].name}</b></td><td>${carYear(c)}</td><td>${carKm(c).toLocaleString('en-US')}</td><td>${Math.round((c.engine+c.body)/2)}%</td><td>${carState(c)}</td></tr>
+      <tr><td class="act" colspan="5">${btn(text, ()=>openPrice(c), c.ask?'y':'g', !can)}</td></tr>`;
+  }).join('');
+  return (S.cars.length ? `<table class="cars"><tr><th>Model</th><th>Year</th><th>KM</th><th>Cond.</th><th>State</th></tr>${rows}</table>` : '<div class="item">You do not own a car yet.</div>')
+    + `<div class="item">Rooftop sign<input class="price" id="signName" type="text" maxlength="22" value="${(S.sign||'APEX AUTO DEALER').replace(/["<>&]/g,'')}"><div class="row">${btn('SAVE SIGN', ()=>{ S.sign = $('signName').value.replace(/["<>&]/g,'').trim().toUpperCase() || 'APEX AUTO DEALER'; paintSign(); save(); toast('Sign updated'); })}</div></div>`;
+}
+const loanInfo = a => { const total = Math.round(a*1.1); return `Borrow <b>${money(a)}</b><br>Total repayment (+10%): <b>${money(total)}</b><br>Every Monday: <b>${money(Math.ceil(total/LOAN_WEEKS))}</b> for ${LOAN_WEEKS} weeks`; };
+function pcBank(){
+  if (S.loan) return `<div class="item">Active loan of ${money(S.loan.principal)}<br>Left to repay: <b>${money(S.loan.left)}</b> of ${money(S.loan.total)}<br>Next Monday payment: <b>${money(Math.min(S.loan.weekly,S.loan.left))}</b><br>You can borrow again once this loan is paid off.</div>`;
+  return `<div class="item">Business loan ($5,000 to $25,000)<input id="loanRange" type="range" min="5000" max="25000" step="500" value="${loanAmt}"><input class="price" id="loanNum" type="number" inputmode="numeric" min="5000" max="25000" value="${loanAmt}"><div id="loanInfo" style="margin-top:6px">${loanInfo(loanAmt)}</div>
+    <div class="row">${btn('APPLY', ()=>{
+      if (S.loan) return;
+      const a = Math.round(+$('loanNum').value);
+      if (!(a>=5000 && a<=25000)) return toast('Choose $5,000 to $25,000');
+      const total = Math.round(a*1.1); loanAmt = a; S.loan = {principal:a, total, left:total, weekly:Math.ceil(total/LOAN_WEEKS)}; S.cash += a; sfx('cash'); save(); toast('Loan approved: +'+money(a)); openPC();
+    }, 'g')}</div></div>`;
+}
+function pcBills(){
+  const list = billList(), days = 7-(S.day-1)%7;
+  return `<div class="item">${list.map(([n,v])=>`<div style="display:flex;justify-content:space-between"><span>${n}</span><b>${money(v)}</b></div>`).join('')}<div style="display:flex;justify-content:space-between;border-top:1px solid #475569;margin-top:4px"><span>Due next Monday</span><b>${money(list.reduce((t,b)=>t+b[1],0))}</b></div></div>
+    <div class="item">Paid automatically in ${days} day${days>1?'s':''}. Cash now ${money(S.cash)}.${S.lastBill?`<br>Last payment: ${money(S.lastBill.paid)} on day ${S.lastBill.day}.`:''}</div>`;
+}
+function openPC(){
+  const tab = (id,text) => btn(text, ()=>{ pcTab = id; $('card').scrollTop = 0; openPC(); }, pcTab===id?'on':'');
+  show('pc','🖥 Office PC', `<div class="url">🔒 www.ApexDealer.com</div><div class="tabs">${tab('cars','My Cars')}${tab('bank','Apex Bank')}${tab('bills','Bills')}</div>${pcTab==='cars'?pcCars():pcTab==='bank'?pcBank():pcBills()}`);
+  if (pcTab==='bank' && !S.loan){
+    const sync = (v, from) => { const a = Math.round(+v); if (from!=='num') $('loanNum').value = a; if (from!=='range') $('loanRange').value = a; const ok = a>=5000&&a<=25000; if (ok) loanAmt = a; $('loanInfo').innerHTML = ok ? loanInfo(a) : 'Choose $5,000 to $25,000'; };
+    $('loanRange').oninput = e=>sync(e.target.value,'range'); $('loanNum').oninput = e=>sync(e.target.value,'num');
+  }
 }
 
 /* ================= MENUS ================= */
@@ -745,6 +947,7 @@ function inRect(x,z,o,hw,hl){ const dx = x-o.x, dz = z-o.z, s = Math.sin(o.h), c
 const truckHit = (x,z,r) => { const l = toTruckLocal(x,z); return Math.abs(l.x)<1.55+r && l.z>-5.1-r && l.z<6.9+r; };
 function hits(x,z,r, self){
   if (Math.abs(x)>150 || Math.abs(z)>150) return true;
+  if (r>.5 && inOffice(x,z,r)) return true;
   if (colliders.some(b=>Math.abs(x-b.x)<b.hw+r && Math.abs(z-b.z)<b.hd+r)) return true;
   if (Math.hypot(x-STAGE.x,z-STAGE.z)<6.8+r) return true;
   if (spots.some(o=>o.car && o.zone!=='auction' && inRect(x,z,o,1.05+r,2.35+r))) return true;
@@ -786,10 +989,10 @@ function exitVehicle(){
 }
 function enterTruck(){ driving = 'truck'; hero.visible = false; T.v = 0; rampTarget = 0; releaseInputs(); }
 function enterCar(c){
-  removeBuyer(c.id); driving = c; Object.assign(P, {x:c.x, z:c.z, h:c.h, v:0, y:0}); hero.visible = false; job = null; wrench.visible = false; releaseInputs();
+  dismiss(c.id); driving = c; Object.assign(P, {x:c.x, z:c.z, h:c.h, v:0, y:0}); hero.visible = false; job = null; wrench.visible = false; releaseInputs();
   if (c.sold && rampTarget<1) toast('Lower the truck ramp first, then drive up');
 }
-function tow(c, x, z){ c.x = x; c.z = z; c.h = x===SHOP[0]?Math.PI:0; removeBuyer(c.id); delete c.wait; placeOwned(c); save(); sfx('ramp'); }
+function tow(c, x, z){ c.x = x; c.z = z; c.h = x===SHOP[0]?Math.PI:0; dismiss(c.id); placeOwned(c); save(); sfx('ramp'); }
 
 /* what the player can do right here */
 function nearby(){
@@ -818,8 +1021,7 @@ function nearby(){
     S.cars.forEach(c=>{ if (c===cargo) return; for (let r=0;r<best;r+=.2) if (inRect(F.x,F.z,c,1.05+r,2.35+r)){ car = c; best = r; break; } });
     if (car){
       add(`🚘 ENTER ${CATALOG[car.model].name}`, ()=>enterCar(car), 'on');
-      const b = buyers[car.id];
-      if (b && b.state==='wait') add('💬 TALK TO BUYER', ()=>openBuyer(car), 'g');
+      if (padOf(car)>=0 && !car.sold) add(car.ask?'💲 PRICE '+money(car.ask):'💲 SET ASKING PRICE', ()=>openPrice(car), 'y');
       if (car.sold && !cargo && rampTarget<1 && Math.hypot(car.x-T.x,car.z-T.z)<50) add('⬇ LOWER RAMP', lowerRamp, 'y');
       if (inBay(car)){
         add('💦 SPRAY WASH $300', ()=>car.dirt<1?toast('Already clean'):startJob('wash',car,300), 'g');
@@ -831,6 +1033,13 @@ function nearby(){
         const i = freePad(); if (padOf(car)<0 && i>=0) add('➡ Tow to pad', ()=>tow(car,...PADS[i]));
       }
     }
+    if (inOffice(F.x,F.z)){
+      if (d(PC.x,PC.z)<2.6) add('🖥 USE PC', openPC, 'g');
+      if (d(BED.x,BED.z)<2.4) add('🛏 SLEEP UNTIL 08:00', sleep, 'y');
+    }
+    let near = null, nd = 2.4;                      // walk up to any waiting customer
+    Object.values(buyers).forEach(b=>{ const q = d(b.p.position.x, b.p.position.z); if (b.state==='wait' && q<nd){ near = b; nd = q; } });
+    if (near) add('💬 TALK TO '+near.name.toUpperCase(), ()=>openBuyer(near.key), 'g');
     spots.filter(o=>o.car).forEach(o=>{
       if (o.zone!=='auction' && inRect(F.x,F.z,o,2.7,4.4)) add(`🔍 INSPECT ${CATALOG[o.car.model].name}`, ()=>openSeller(o), 'on');
       if (o.zone==='auction' && d(STAGE.x,STAGE.z)<11) add(`🔨 BID ${CATALOG[o.car.model].name}`, ()=>startAuction(o), 'y');
@@ -931,7 +1140,7 @@ view.addEventListener('pointermove', e=>{
 document.addEventListener('touchmove', e=>{ if (!e.target.closest('#card,#title')) e.preventDefault(); }, {passive:false});
 document.addEventListener('dblclick', e=>e.preventDefault(), {passive:false});
 const KEYS = {ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'gas',KeyW:'gas',ArrowDown:'brake',KeyS:'brake'};
-addEventListener('keydown', e=>{ if (e.code==='KeyE' && !e.repeat) $('use').click(); if (KEYS[e.code]){ input[KEYS[e.code]] = true; e.preventDefault(); } });
+addEventListener('keydown', e=>{ if (e.target.tagName==='INPUT') return; if (e.code==='KeyE' && !e.repeat) $('use').click(); if (KEYS[e.code]){ input[KEYS[e.code]] = true; e.preventDefault(); } });
 addEventListener('keyup', e=>{ if (KEYS[e.code]) input[KEYS[e.code]] = false; });
 addEventListener('blur', releaseInputs);
 document.addEventListener('contextmenu', e=>e.preventDefault());
@@ -1053,6 +1262,7 @@ let ctxSig = '', ctxFns = [], hudT = 0;
 ['ctx','rbtn'].forEach(id=>$(id).addEventListener('click', e=>{ const b = e.target.closest('[data-c]'); if (b && !modalOpen){ sfx('tap'); const f = ctxFns[b.dataset.c]; ctxSig = ''; hudT = 0; f(); } }));
 function updateHud(){
   $('cash').textContent = '💵 '+money(S.cash);
+  $('clock').textContent = clockText();
   $('xp').textContent = `⭐ Lv ${level()} · ${S.xp} XP`;
   $('speed').textContent = driving ? Math.round(Math.abs(me().v)*3.6)+' km/h' : '';
   let list = nearby(), enter = list.find(a=>/ENTER/.test(a[0]));
@@ -1073,9 +1283,11 @@ function updateHud(){
   else if (cargo) msg = `Deliver to ${dest.n} · ${Math.round(Math.hypot(T.x-dest.x,T.z-dest.z))} m. Follow the golden line.`;
   else if (job) msg = job.type==='wash'?'Spray washing…':'Repairing…';
   else if (sold) msg = rampTarget<1 ? 'SOLD! At your dealership, LOWER the truck ramp.' : 'ENTER the SOLD car, go behind the truck and drive up the ramp.';
-  else if (Object.values(buyers).some(b=>b.state==='wait')) msg = 'A buyer is at your pad. EXIT, walk over and talk.';
+  else if (Object.values(buyers).some(b=>b.state==='wait')) msg = 'Customers are waiting. EXIT, walk up to one and talk.';
+  else if (!driving && inOffice(F.x,F.z)) msg = 'Office: walk to the desk for the PC, or to the bed to sleep.';
   else if (S.cars.some(c=>c.dirt>40)) msg = 'At home: EXIT, walk to your car, tow it to the workshop and wash it.';
-  else if (S.cars.length) msg = 'Park a clean car on a pad and buyers will come.';
+  else if (S.cars.some(c=>listed(c))) msg = 'Listed! Customers will walk in one by one.';
+  else if (S.cars.length) msg = 'Park a clean car on a pad, walk to it and set your asking price.';
   else msg = 'GPS to a lot, EXIT, then walk up to a car to inspect it.';
   $('banner').textContent = msg;
 }
@@ -1112,17 +1324,23 @@ function updateCamera(dt){
     want.set(m.x-sx*back, y, m.z-cz*back);
     if (colliders.some(b=>b.hw>2 && Math.abs(want.x-b.x)<b.hw+1.5 && Math.abs(want.z-b.z)<b.hd+1.5)) want.y = Math.max(want.y, 14); at.set(m.x+sx*3, t?1.5:1.1, m.z+cz*3);
   }
+  const indoors = !driving && inOffice(F.x,F.z);
+  officeRoof.visible = !indoors;
+  if (indoors && !camHood && !workC){
+    want.set(Math.max(OFF.x-OFF.hw+.6, Math.min(OFF.x+OFF.hw-.6, F.x-sx*3.6)), Math.max(3.8, 6+camPitch*3), Math.max(OFF.z-OFF.hd+.6, Math.min(OFF.z+OFF.hd-.6, F.z-cz*3.6)));
+    at.set(F.x+sx*1.2, .9, F.z+cz*1.2);
+  }
   const k = camHood && !workC ? 1 : Math.min(1, dt*(camDrag?14:5));
   camPos.lerp(want,k); look.lerp(at,k); camera.position.copy(camPos); camera.lookAt(look);
   sun.position.set(camPos.x+30, 60, camPos.z+20); sun.target.position.set(camPos.x,0,camPos.z);
 }
-let last = 0;
+let last = 0, saveT = 0;
 function loop(now){
   requestAnimationFrame(loop);
   if (quality===0 && now-last<15.5) return;          // cap at 60 FPS on Low
   const dt = Math.min(.05, (now-last)/1000 || .016); last = now;
   if (running){
-    if (!modalOpen) update(dt);
+    if (!modalOpen){ update(dt); advanceClock(dt*MIN_PER_SEC); if ((saveT += dt)>10){ saveT = 0; save(); } }
     ambient(dt); tickJob(dt); tickBuyers(dt);
     if (modalOpen==='auction') tickAuction(dt);
     routeTimer -= dt; if (routeDirty || routeTimer<=0){ updateRoute(); routeDirty = false; routeTimer = .4; }
