@@ -72,6 +72,11 @@ canvas#game{width:100vw;height:100vh;height:100dvh;touch-action:none}
   #use{position:static;min-width:130px}
   #ctx{bottom:calc(env(safe-area-inset-bottom) + 270px);max-width:calc(100% - 16px)}
 }
+
+/* ===== Upgrade 1B: on-foot joystick ===== */
+#joy{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 12px);width:136px;height:136px;border-radius:50%;background:rgba(15,23,42,.4);border:2px solid rgba(255,255,255,.4);pointer-events:auto;touch-action:none;display:none}
+#knob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;background:rgba(255,255,255,.6);border:2px solid #fff;box-shadow:0 3px 12px rgba(0,0,0,.45);pointer-events:none}
+#joy.run{border-color:#4ade80}
 </style>
 </head>
 <body>
@@ -94,6 +99,7 @@ canvas#game{width:100vw;height:100vh;height:100dvh;touch-action:none}
   <div id="ctx"></div>
   <div id="acts"><div id="rbtn"></div><button id="use">🚶 EXIT</button></div>
   <div id="speed"></div>
+  <div id="joy" aria-label="Move joystick"><div id="knob"></div></div>
   <div class="pads" id="steer"><button id="left" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M11 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button><button id="right" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="M5 6l6 6-6 6M13 6l6 6-6 6"/></svg></button></div>
   <div class="pads" id="pedals"><button id="brake" aria-label="Brake or reverse"><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg><small id="brakeT">REV</small></button><button id="gas" aria-label="Gas or forward"><svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg><small id="gasT">GAS</small></button></div>
 </div>
@@ -885,7 +891,18 @@ function syncPads(){
   const held = new Set([...padTouches.values()].map(t=>t.key));
   for (const k in input){ input[k] = held.has(k); $(k).classList.toggle('on', input[k]); }
 }
-function releaseInputs(){ padTouches.clear(); for (const k in input){ input[k] = false; $(k).classList.remove('on'); } }
+const joy = {id:null, x:0, y:0};   // x: right, y: forward, each -1..1
+function joyReset(){ joy.id = null; joy.x = joy.y = 0; $('knob').style.transform = ''; $('joy').classList.remove('run'); }
+function joyMove(e){
+  const r = $('joy').getBoundingClientRect(), max = r.width*.36;
+  let dx = e.clientX-(r.left+r.width/2), dy = e.clientY-(r.top+r.height/2);
+  const len = Math.hypot(dx,dy); if (len>max){ dx *= max/len; dy *= max/len; }
+  joy.x = dx/max; joy.y = -dy/max; $('knob').style.transform = `translate(${dx}px,${dy}px)`; $('joy').classList.toggle('run', len>=max*.9);
+}
+$('joy').addEventListener('pointerdown', e=>{ e.preventDefault(); if (joy.id!==null) return; joy.id = e.pointerId; try{ $('joy').setPointerCapture(e.pointerId); }catch(_){} joyMove(e); });
+$('joy').addEventListener('pointermove', e=>{ if (e.pointerId===joy.id) joyMove(e); });
+['pointerup','pointercancel','lostpointercapture'].forEach(ev=>$('joy').addEventListener(ev, e=>{ if (e.pointerId===joy.id) joyReset(); }));
+function releaseInputs(){ joyReset(); padTouches.clear(); for (const k in input){ input[k] = false; $(k).classList.remove('on'); } }
 ['steer','pedals'].forEach(id=>{
   const pad = $(id), keys = [...pad.children].map(b=>b.id);
   // whichever button centre is nearer wins, so a thumb can slide across
@@ -895,7 +912,13 @@ function releaseInputs(){ padTouches.clear(); for (const k in input){ input[k] =
   ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>pad.addEventListener(ev, e=>{ if (padTouches.delete(e.pointerId)) syncPads(); }));
 });
 /* one finger on the open 3D view orbits the camera */
-let camYaw = 0, camPitch = 0, camDrag = null, camIdle = 9, camOwner = null;
+let camYaw = 0, camPitch = 0, camDrag = null, camIdle = 9, camOwner = 'truck';
+function syncMode(){
+  if (camOwner===driving) return;
+  camOwner = driving; camPitch = 0; camYaw = driving ? 0 : F.h; F.vx = F.vz = 0;
+  const foot = !driving;
+  $('joy').style.display = foot?'block':'none'; $('steer').style.display = $('pedals').style.display = foot?'none':'';
+}
 const view = $('game');
 view.addEventListener('pointerdown', e=>{ if (camDrag) return; e.preventDefault(); camDrag = {id:e.pointerId, x:e.clientX, y:e.clientY}; try{ view.setPointerCapture(e.pointerId); }catch(_){} });
 view.addEventListener('pointermove', e=>{
@@ -994,13 +1017,22 @@ function update(dt){
     if (onDeck && at.z>-10 && at.z<-3.8) c.mesh.rotation.x = -.26*(Math.cos(P.h-T.h)>0?1:-1);
     c.mesh.userData.wheels.forEach(w=>w.rotation.x += P.v*dt/.43);
   } else {
-    const turn = (input.left?1:0)-(input.right?1:0);
-    F.h += turn*2.6*dt;
-    const target = input.gas?5.5:input.brake?-2.8:0; F.v += (target-F.v)*Math.min(1,dt*9);
-    const nx = F.x+Math.sin(F.h)*F.v*dt, nz = F.z+Math.cos(F.h)*F.v*dt;
+    syncMode();
+    // joystick, or WASD / arrow keys on a computer
+    let jx = joy.x, jy = joy.y;
+    if (joy.id===null){ jx = (input.right?1:0)-(input.left?1:0); jy = (input.gas?1:0)-(input.brake?1:0); if (jx||jy){ const n = .8/Math.hypot(jx,jy); jx *= n; jy *= n; } }
+    const push = Math.min(1, Math.hypot(jx,jy)), moving = push>.12;
+    const speed = !moving ? 0 : push>=.9 ? 9 : 1.5+4.5*(push-.12)/.78;     // full push = sprint
+    const s = Math.sin(camYaw), c = Math.cos(camYaw);
+    const wx = moving ? (s*jy - c*jx)/push*speed : 0, wz = moving ? (c*jy + s*jx)/push*speed : 0;
+    const ease = Math.min(1, dt*10); F.vx = (F.vx||0)+(wx-(F.vx||0))*ease; F.vz = (F.vz||0)+(wz-(F.vz||0))*ease;
+    // face where the camera looks while moving or aiming
+    if (moving || camDrag) F.h += Math.atan2(Math.sin(camYaw-F.h), Math.cos(camYaw-F.h))*Math.min(1, dt*14);
+    const nx = F.x+F.vx*dt, nz = F.z+F.vz*dt;
     const blocked = (x,z) => hits(x,z,.3) || truckHit(x,z,.15);
     if (!blocked(nx,F.z) || blocked(F.x,F.z)) F.x = nx;
     if (!blocked(F.x,nz) || blocked(F.x,F.z)) F.z = nz;
+    F.v = Math.hypot(F.vx,F.vz) * (F.vx*Math.sin(F.h)+F.vz*Math.cos(F.h) < -.5 ? -1 : 1);
     hero.position.set(F.x,.06,F.z); hero.rotation.y = F.h; animate(hero,F.v,dt);
   }
 }
@@ -1064,12 +1096,12 @@ function drawMap(){
 const camPos = new THREE.Vector3(10,10,10), look = new THREE.Vector3(), want = new THREE.Vector3(), at = new THREE.Vector3();
 function updateCamera(dt){
   const m = me(), t = driving==='truck';
-  if (camOwner!==driving){ camOwner = driving; camYaw = camPitch = 0; }
+  syncMode();
   camIdle += dt;
   if (!camDrag && camIdle>.8 && driving && m.v>1){   // ease back behind the vehicle when driving forward
     const k = Math.min(1, dt*2.5); camYaw = Math.atan2(Math.sin(camYaw), Math.cos(camYaw))*(1-k); camPitch *= 1-k;
   }
-  const sx = Math.sin(m.h+camYaw), cz = Math.cos(m.h+camYaw);
+  const yaw = driving ? m.h+camYaw : camYaw, sx = Math.sin(yaw), cz = Math.cos(yaw);
   const workC = job ? job.c : (modalOpen==='paint'||modalOpen==='tune') ? S.cars.find(inBay) : null;
   if (workC){ const a = performance.now()*.00025+2.4; want.set(workC.x+Math.sin(a)*5.4, 3.4, workC.z+Math.cos(a)*5.4); at.set(workC.x, modalOpen?-.3:.7, workC.z); }
   else if (camHood){
