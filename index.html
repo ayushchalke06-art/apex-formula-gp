@@ -135,10 +135,15 @@ const CATALOG = {
   r8:   {name:'Apex R8',   tier:'80s Wedge Retro-Turbo', base:38000, top:34, color:'#c81e3a', style:'wedge'},
   rs:   {name:'Apex RS',   tier:'Open-Top Targa Roadster', base:46000, top:36, color:'#f59e0b', style:'targa'},
   gt:   {name:'Apex GT',   tier:'Luxury Grand Tourer', base:62000, top:35, color:'#1d4ed8', style:'gt'},
-  amr:  {name:'Apex AMR',  tier:'V12 Aero Super-GT',   base:90000, top:39, color:'#047857', nose:.68, belt:.93, roof:1.34, tail:.9,  cab:-.35},
-  sf90: {name:'Apex SF90', tier:'Hybrid Hypercar',     base:135000,top:43, color:'#dc2626', nose:.5,  belt:.86, roof:1.22, tail:.96, cab:.15},
+  amr:  {name:'Apex AMR',  tier:'V12 Aero Super-GT',   base:90000, top:39, color:'#047857', style:'scoop'},
+  sf90: {name:'Apex SF90', tier:'Hybrid Hypercar',     base:135000,top:43, color:'#dc2626', style:'active'},
   gp01: {name:'Apex GP-01',tier:'Open-Wheel Formula',  base:180000,top:46, color:'#0ea5e9', formula:true},
-  v10:  {name:'Apex V10',  tier:'Prototype Formula',   base:240000,top:50, color:'#7c3aed', formula:true}
+  v10:  {name:'Apex V10',  tier:'Futuristic Aero Hypercar', base:240000,top:50, color:'#7c3aed', style:'aero'},
+  // Batch C: range = market value from wreck to mint
+  urus: {name:'Apex Urus-X',    tier:'Exotic SUV',        base:75000,  range:[55000,95000],  top:38, color:'#a3e635', style:'suv',      look:'High-ride coupe SUV, flared arches, quad exhaust'},
+  s911: {name:'Apex 911-S',     tier:'Sports Coupe',      base:66500,  range:[48000,85000],  top:40, color:'#f59e0b', style:'fastback', look:'Teardrop fastback, round headlights, GT wing'},
+  royal:{name:'Apex Royal-V12', tier:'Luxury Flagship',   base:102500, range:[75000,130000], top:37, color:'#09090b', style:'limo',     look:'Long formal sedan, tall chrome grille'},
+  c35:  {name:'Apex Classic-35',tier:'Vintage Collector', base:125000, range:[90000,160000], top:30, color:'#047857', style:'prewar',   look:'Pre-war roadster, open wheels, sweeping fenders', year:1935}
 };
 const SWATCHES = ['#c81e3a','#f59e0b','#facc15','#047857','#0ea5e9','#1d4ed8','#7c3aed','#f4f4f5','#3f3f46','#09090b'];
 const ZONES = {
@@ -169,7 +174,8 @@ const pick = a => a[Math.floor(Math.random()*a.length)];
 const money = n => '$' + Math.round(n).toLocaleString('en-US');
 const level = () => 1 + Math.floor(S.xp/500);
 function value(c){
-  let v = (c.legend || CATALOG[c.model].base) * (0.3 + 0.35*c.engine/100 + 0.35*c.body/100) * (1 - 0.15*c.dirt/100);
+  const d = CATALOG[c.model], f = (0.3 + 0.35*c.engine/100 + 0.35*c.body/100) * (1 - 0.15*c.dirt/100);
+  let v = d.range && !c.legend ? d.range[0] + (d.range[1]-d.range[0])*(f-.255)/.745 : (c.legend || d.base) * f;
   v *= 1 + (c.spoiler?.04:0) + (c.rims?.05:0) + (c.turbo?.12:0) + (c.painted?.04:0);
   return Math.round(v/100)*100;
 }
@@ -465,88 +471,389 @@ function silhouette(c, d, root, paint){
     if (a.x!==b.x && (z-a.x)*(z-b.x)<=0) y = Math.max(y, a.y+(b.y-a.y)*(z-a.x)/(b.x-a.x)); } return y+bevel*.6; };
   return {side, rear, topAt};
 }
+/* ===== Upgrade 6B: distinct silhouettes (AMR, SF90, GP-01, V10) ===== */
+function silhouetteB(c, d, root, paint){
+  let shape, side = .97, bevel = .16, rear = [-1.9,-1.4], span = 1.4;
+  const skirt = x => tube([[x*.99,.45,-.75],[x*1.005,.42,0],[x*.99,.45,.75]], .05, M.carbon, root);
+  const arches = x => [1.4,-1.4].forEach(z=>tube([[x,.42,z-.55],[x,.76,z-.4],[x,.9,z],[x,.76,z+.4],[x,.42,z+.55]], .04, M.carbon, root));
+  const pipe = (x,y,r) => { const g = new THREE.CylinderGeometry(r,r,.24,12); g.rotateX(Math.PI/2); mesh(g, M.chrome, x,y,-2.34, root);
+    const h = new THREE.CircleGeometry(r*.65,10); h.rotateY(Math.PI); mesh(h, M.tire, x,y,-2.462, root, false); };
+  // wing with a curved front view: one extrude, ends lower than the middle
+  const curvedWing = (half, y, z, chord, mat) => {
+    const s = new THREE.Shape(); s.moveTo(-half,y); s.quadraticCurveTo(0,y+.12,half,y); s.lineTo(half,y+.06); s.quadraticCurveTo(0,y+.2,-half,y+.06); s.closePath();
+    mesh(new THREE.ExtrudeGeometry(s, {depth:chord, bevelEnabled:true, bevelThickness:.025, bevelSize:.015, bevelSegments:2, curveSegments:14}), mat, 0,0,z, root);
+  };
+
+  if (d.style==='scoop'){              // AMR: teardrop body, roof snorkel, fender mirrors, quad round pods
+    shape = hull(.46, .52, s=>{ s.quadraticCurveTo(2.36,.5,2.18,.72); s.bezierCurveTo(1.9,.98,1.2,1.02,.6,.96); s.lineTo(-.9,.98);
+      s.bezierCurveTo(-1.5,1.06,-2.0,.92,-2.26,.7); s.quadraticCurveTo(-2.3,.5,-2.2,.34); });
+    profile(shape, 1.6, bevel, 5, paint, root, 0, .14);
+    const gl = new THREE.Shape(); gl.moveTo(-1.5,.98); gl.bezierCurveTo(-.8,1.2,-.3,1.38,.2,1.36); gl.quadraticCurveTo(.7,1.3,1.15,.96); gl.closePath();
+    profile(gl, .96, .14, 5, M.glass, root);
+    pod(1.5, .5, paint, root, 0,1.33,-.2, .22);                    // roof skin
+    const sc = new THREE.Shape(); sc.moveTo(-.85,1.36); sc.lineTo(.1,1.4); sc.quadraticCurveTo(.3,1.62,.05,1.64); sc.quadraticCurveTo(-.4,1.62,-.85,1.36);
+    profile(sc, .2, .06, 3, paint, root);                           // central roof snorkel
+    box(.2,.12,.05, M.carbon, 0,1.53,.215, root);
+    tube([[0,1.4,-.75],[0,1.2,-1.4],[0,1.0,-1.9]], .05, M.carbon, root);
+    [-1,1].forEach(k=>{
+      tube([[k*.82,.96,1.2],[k*.96,1.16,1.17],[k*1.03,1.22,1.15]], .03, M.carbon, root);   // high fender mirrors
+      pod(.34, .1, paint, root, k*1.05,1.23,1.15, .8);
+      box(.13,.09,.02, M.glass, k*1.05,1.23,1.0, root);
+      [.45,.72].forEach(ax=>{                                        // quad circular headlight pods
+        const h = new THREE.CylinderGeometry(.125,.105,.2,18); h.rotateX(Math.PI/2); mesh(h, M.carbon, k*ax,.63,2.29, root);
+        mesh(new THREE.CircleGeometry(.085,18), M.head, k*ax,.63,2.393, root, false);
+        mesh(new THREE.TorusGeometry(.11,.018,6,20), M.chrome, k*ax,.63,2.39, root, false);
+      });
+      box(.46,.09,.1, M.tail, k*.5,.66,-2.38, root, false);
+      skirt(k*.96); arches(k*.96);
+    });
+    box(1.7,.06,.4, M.carbon, 0,.27,2.16, root);
+    box(.8,.13,.1, M.carbon, 0,.43,2.35, root);
+    box(1.5,.16,.3, M.carbon, 0,.34,-2.2, root);
+    [-.3,.3].forEach(x=>pipe(x,.47,.1));
+    if (c.spoiler){ box(1.6,.06,.32, M.carbon, 0,1.2,-2.05, root); [-.55,.55].forEach(x=>box(.07,.36,.14, M.carbon, x,1.02,-2.05, root)); }
+  }
+
+  else if (d.style==='active'){        // SF90: side air channels, teardrop canopy, splitter vents, active wing
+    bevel = .15; side = .99;
+    shape = hull(.46, .52, s=>{ s.quadraticCurveTo(2.38,.44,2.24,.56); s.bezierCurveTo(1.9,.9,1.5,1.02,.9,.94); s.lineTo(-.6,.9);
+      s.bezierCurveTo(-1.1,1.04,-1.8,1.02,-2.2,.94); s.quadraticCurveTo(-2.32,.6,-2.2,.34); });
+    profile(shape, 1.66, bevel, 5, paint, root, 0, .1);
+    const gl = new THREE.Shape(); gl.moveTo(-1.45,.94); gl.bezierCurveTo(-.9,1.08,-.35,1.32,.15,1.3); gl.quadraticCurveTo(.6,1.27,1.1,.92); gl.closePath();
+    profile(gl, .98, .15, 5, M.glass, root);
+    pod(1.2, .46, paint, root, 0,1.28,-.12, .18);
+    const ch = new THREE.Shape(); ch.moveTo(-.86,.44); ch.quadraticCurveTo(0,.46,.62,.6); ch.quadraticCurveTo(0,.68,-.86,.88); ch.closePath();
+    [-1,1].forEach(k=>{
+      profile(ch, .04, .012, 1, M.carbon, root, k*.99);             // deep door channel with raised lips
+      tube([[k*1.0,.63,.66],[k*1.05,.74,0],[k*1.01,.92,-.86]], .065, paint, root);
+      tube([[k*1.0,.56,.66],[k*1.05,.43,-.1],[k*1.01,.42,-.86]], .055, paint, root);
+      tube([[k*.54,1.02,.85],[k*.52,1.27,.05],[k*.5,1.18,-.65],[k*.45,.98,-1.35]], .035, M.carbon, root);
+      box(.42,.17,.08, M.carbon, k*.66,.4,2.33, root);               // splitter vents
+      [-.05,.05].forEach(dy=>box(.38,.025,.03, M.chrome, k*.66,.4+dy,2.375, root));
+      box(.05,.14,.42, M.carbon, k*.98,.31,2.16, root);
+      box(.38,.05,.1, M.head, k*.6,.56,2.33, root, false).rotation.y = k*.22;
+      box(.5,.07,.1, M.tail, k*.5,.76,-2.36, root, false);
+      arches(k*.98);
+      tube([[k*.34,.98,-1.72],[k*.34,1.3,-1.88],[k*.34,1.46,-2.1]], .05, M.carbon, root);   // wing pedestals
+      box(.05,.22,.46, M.carbon, k*1.08,1.43,-2.12, root);
+    });
+    curvedWing(1.06, 1.42, -2.32, .36, paint);                       // wide curved rear wing
+    box(1.94,.06,.46, M.carbon, 0,.25,2.18, root);
+    box(.74,.17,.08, M.carbon, 0,.42,2.33, root);
+    box(1.6,.18,.3, M.carbon, 0,.34,-2.2, root);
+    [-.5,-.17,.17,.5].forEach(x=>box(.04,.2,.38, M.carbon, x,.29,-2.24, root));
+    [-.17,.17].forEach(x=>pipe(x,.58,.09));
+    if (c.spoiler) tube([[-1.02,1.5,-2.31],[0,1.6,-2.31],[1.02,1.5,-2.31]], .03, M.carbon, root);   // tuned: gurney flap
+  }
+
+  else if (d.style==='aero'){          // V10: low wedge nose, jet canopy, arch blades, diffuser
+    bevel = .12; side = .99; span = 1.0;
+    shape = new THREE.Shape(); shape.moveTo(-2.2,.3); shape.lineTo(2.22,.3); shape.lineTo(2.44,.37); shape.bezierCurveTo(1.9,.58,1.3,.8,.6,.86);
+    shape.lineTo(-.9,.92); shape.quadraticCurveTo(-1.6,1.02,-2.2,.94); shape.closePath();
+    profile(shape, 1.1, bevel, 4, paint, root, 0, .35);
+    const gl = new THREE.Shape(); gl.moveTo(-1.3,.9); gl.bezierCurveTo(-.7,1.24,0,1.36,.5,1.22); gl.quadraticCurveTo(1.0,1.08,1.6,.74); gl.closePath();
+    profile(gl, .8, .14, 5, M.glass, root);                          // wraparound fighter canopy
+    tube([[0,1.33,-.15],[0,1.2,-.75],[0,1.04,-1.5],[0,1.0,-2.0]], .05, paint, root);
+    const sp = new THREE.Shape(); sp.moveTo(-.82,.3); sp.lineTo(.62,.3); sp.lineTo(.86,.42); sp.quadraticCurveTo(.2,.78,-.82,.8); sp.closePath();
+    const blade = new THREE.Shape(); blade.absarc(0,0,.6,.42,2.72,false); blade.absarc(0,0,.51,2.72,.42,true); blade.closePath();
+    [-1,1].forEach(k=>{
+      profile(sp, .3, .05, 3, paint, root, k*.8);                    // side pods between the wheels
+      box(.02,.14,.7, M.carbon, k*1.005,.52,-.1, root);
+      [1.4,-1.4].forEach(z=>{
+        profile(blade, .34, .02, 1, M.carbon, root, k*.94).position.set(k*.94,.43,z);   // wheel-arch aero blades
+        tube([[k*1.1,.77,z-.52],[k*1.11,1.05,z],[k*1.1,.77,z+.52]], .022, paint, root);
+        tube([[k*.5,.5,z],[k*.76,.43,z]], .05, M.carbon, root);
+      });
+      tube([[k*.56,.9,-.7],[k*.6,.98,-1.4],[k*.62,1.02,-2.18]], .04, M.carbon, root);
+      tube([[k*.2,.82,.9],[k*.46,.6,1.75],[k*.3,.48,2.3]], .025, M.carbon, root);
+      box(.3,.035,.16, M.head, k*.3,.56,2.18, root, false).rotation.y = k*.3;
+      box(.34,.06,.08, M.tail, k*.4,.86,-2.28, root, false);
+      box(.5,.04,.24, M.carbon, k*.72,.3,2.2, root).rotation.z = k*.18;
+    });
+    box(1.5,.05,.5, M.carbon, 0,.25,2.2, root);
+    box(1.8,.07,.55, M.carbon, 0,.27,-2.16, root).rotation.x = .18;   // rear diffuser
+    [-.75,-.45,-.15,.15,.45,.75].forEach(x=>box(.035,.24,.5, M.carbon, x,.34,-2.2, root));
+    const ex = new THREE.CylinderGeometry(.24,.28,.3,24); ex.rotateX(Math.PI/2); mesh(ex, M.carbon, 0,.66,-2.3, root);   // central exhaust
+    mesh(new THREE.TorusGeometry(.19,.035,8,24), M.chrome, 0,.66,-2.455, root);
+    const core = new THREE.CircleGeometry(.12,20); core.rotateY(Math.PI); mesh(core, M.tail, 0,.66,-2.456, root, false);
+    if (c.spoiler){ curvedWing(.9, 1.22, -2.2, .28, M.carbon); [-.5,.5].forEach(x=>box(.06,.36,.14, M.carbon, x,1.1,-2.06, root)); }
+  }
+
+  else {                               // GP-01: open-wheel formula
+    bevel = .12;
+    shape = new THREE.Shape(); shape.moveTo(-2.1,.26); shape.lineTo(1.6,.26); shape.lineTo(2.42,.3); shape.quadraticCurveTo(2.5,.38,2.3,.42);
+    shape.quadraticCurveTo(1.4,.58,.55,.68); shape.lineTo(.3,.6); shape.lineTo(-.4,.62); shape.quadraticCurveTo(-.5,1.18,-.85,1.12);
+    shape.quadraticCurveTo(-1.6,.8,-2.1,.55); shape.closePath();
+    profile(shape, .44, bevel, 5, paint, root);
+    const sp = new THREE.Shape(); sp.moveTo(-1.0,.28); sp.lineTo(.45,.28); sp.quadraticCurveTo(.62,.5,.4,.68); sp.bezierCurveTo(-.1,.72,-.6,.56,-1.0,.42); sp.closePath();
+    [-1,1].forEach(k=>{
+      profile(sp, .34, .08, 4, paint, root, k*.57);                  // sculpted sidepods
+      box(.3,.2,.05, M.carbon, k*.57,.5,.57, root);
+      box(.06,.2,.55, M.carbon, k*1.09,.3,2.34, root);               // front endplates
+      box(.05,.52,.58, M.carbon, k*.86,1.2,-2.22, root);             // rear endplates
+      box(.06,.75,.18, M.carbon, k*.28,.82,-2.12, root);
+    });
+    box(1.3,.05,2.3, M.carbon, 0,.22,-.3, root);                     // floor
+    box(.22,.14,.04, M.carbon, 0,1.04,-.45, root);                   // airbox intake
+    tube([[-.32,.68,-.35],[-.29,.94,.05],[0,.98,.32],[.29,.94,.05],[.32,.68,-.35]], .048, M.carbon, root);   // halo
+    tube([[0,.62,.52],[0,.98,.32]], .035, M.carbon, root);
+    mesh(new THREE.SphereGeometry(.17,16,12), M.glass, 0,.78,-.1, root);
+    box(2.2,.05,.3, M.carbon, 0,.2,2.46, root);                      // multi-element front wing
+    box(2.08,.04,.2, paint, 0,.29,2.3, root).rotation.x = .22;
+    box(1.92,.035,.15, M.chrome, 0,.38,2.16, root).rotation.x = .34;
+    box(1.68,.08,.38, paint, 0,1.28,-2.16, root);                    // tall rear wing
+    box(1.68,.05,.2, M.carbon, 0,1.41,-2.36, root).rotation.x = .3;
+    box(1.68,.06,.24, M.carbon, 0,.72,-2.24, root);
+    box(.9,.16,.3, M.carbon, 0,.3,-2.15, root);
+    box(.3,.1,.05, M.tail, 0,.45,-2.33, root, false);
+    if (c.spoiler) box(1.68,.06,.14, M.carbon, 0,1.53,-2.42, root).rotation.x = .4;
+    [[.98,1.5,.42],[1.02,-1.5,.46]].forEach(([x,z,r])=>[-1,1].forEach(k=>{   // double wishbones
+      [[.56,r+.12],[.32,r-.12]].forEach(([y0,y1])=>[-.3,.3].forEach(dz=>tube([[k*.22,y0,z+dz],[k*(x-.22),y1,z]], .022, M.carbon, root)));
+    }));
+  }
+
+  const pts = shape.getPoints(24);
+  const topAt = z => { let y = .6; for (let i=1;i<pts.length;i++){ const a = pts[i-1], b = pts[i];
+    if (a.x!==b.x && (z-a.x)*(z-b.x)<=0) y = Math.max(y, a.y+(b.y-a.y)*(z-a.x)/(b.x-a.x)); } return y+bevel*.6; };
+  return {side, rear, topAt, span};
+}
+/* ===== Batch C: Urus-X, 911-S, Royal-V12, Classic-35 ===== */
+const wheelCache = {};   // one baked wheel per size and style, geometry shared by every car that uses it
+function wheelC(r, w, style, fancy){
+  const g = new THREE.Group(), rim = fancy ? M.gold : M.chrome, wire = style==='wire';
+  const prof = wire ? [[.8,-.5],[.96,-.46],[1,0],[.96,.46],[.8,.5]] : [[.66,-.5],[.93,-.48],[1,-.3],[1,.3],[.93,.48],[.66,.5]];
+  const tg = new THREE.LatheGeometry(prof.map(p=>new THREE.Vector2(r*p[0], w*p[1])), 28); tg.rotateZ(Math.PI/2); mesh(tg, M.tire, 0,0,0, g);
+  if (!wire){ const b = new THREE.CylinderGeometry(r*.66, r*.66, w*.8, 24, 1, true); b.rotateZ(Math.PI/2); mesh(b, M.carbon, 0,0,0, g, false); }
+  const n = wire ? 20 : style==='plush' ? 18 : 12, reach = wire ? .78 : .62;
+  [-1,1].forEach(s=>{
+    const lip = new THREE.TorusGeometry(r*(reach+.01), r*.045, 6, 28); lip.rotateY(Math.PI/2); mesh(lip, rim, s*w*.48,0,0, g, false);
+    for (let i=0;i<n;i++){ const a = (i+(s>0?.5:0))/n*Math.PI*2;
+      box(.025, r*reach, r*(wire?.025:style==='plush'?.06:.085), rim, s*w*(wire?.3:.45), Math.cos(a)*r*reach/2, Math.sin(a)*r*reach/2, g, false).rotation.x = a; }
+    const cap = [[.01,.07],[.14,.06],[.22,.02],[style==='plush'?.36:.26,0]].map(p=>new THREE.Vector2(r*p[0], -s*p[1]));
+    const cg = new THREE.LatheGeometry(s>0 ? cap : cap.reverse(), 16); cg.rotateZ(Math.PI/2); mesh(cg, rim, s*w*.48,0,0, g, false);
+  });
+  return g;
+}
+function sharedWheel(r, w, style, fancy, spins){
+  const key = [r,w,style,!!fancy,spins].join();
+  if (!wheelCache[key]){
+    const g = wheelC(r, w, style, fancy);
+    if (spins) g.traverse(o=>{ if (o.material===M.carbon) o.material = M.tire; });
+    wheelCache[key] = bake(g);
+  }
+  return wheelCache[key].clone();
+}
+function silhouetteC(c, d, root, paint){
+  let shape, bevel = .14, side = .97, span = 1.4, rear = [-2.15,-1.8], axle;
+  // thin straight members: bar runs in the side plane, rod joins any two points
+  const bar = (x,y1,z1,y2,z2,th,mat) => { box(th, th, Math.hypot(y2-y1,z2-z1), mat, x,(y1+y2)/2,(z1+z2)/2, root, false).rotation.x = -Math.atan2(y2-y1,z2-z1); };
+  const rod = (a,b,rad,mat) => {
+    const va = new THREE.Vector3(...a), dir = new THREE.Vector3(...b).sub(va), len = dir.length();
+    const m = mesh(new THREE.CylinderGeometry(rad,rad,len,6), mat, 0,0,0, root, false);
+    m.position.copy(va).addScaledVector(dir,.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir.normalize());
+  };
+  const pipe = (x,y,r) => { const g = new THREE.CylinderGeometry(r,r,.24,12); g.rotateX(Math.PI/2); mesh(g, M.chrome, x,y,-2.34, root);
+    const h = new THREE.CircleGeometry(r*.65,10); h.rotateY(Math.PI); mesh(h, M.tire, x,y,-2.462, root, false); };
+  const mirrors = (x,y,z) => [-x,x].forEach(mx=>{ box(.2,.13,.18, paint, mx,y,z, root); box(.18,.04,.06, M.carbon, mx*.92,y-.07,z, root); });
+  const arched = (zf,zr,wy,ar,floor,top) => {
+    const s = new THREE.Shape(); s.moveTo(-2.22,floor);
+    [zr,zf].forEach(z=>{ s.lineTo(z-ar,floor); s.absarc(z,wy,ar,Math.PI,0,true); s.lineTo(z+ar,floor); });
+    s.lineTo(2.22,floor); top(s); return s;
+  };
+
+  if (d.style==='suv'){                // Urus-X: high ride, sloped fastback roof
+    side = .98; rear = [-2.2,-2.08];
+    axle = {x:.96, zf:1.42, zr:-1.42, rf:.53, rr:.53, wf:.4, wr:.42, style:'multi'};
+    shape = arched(1.42,-1.42,.53,.66,.46, s=>{ s.quadraticCurveTo(2.36,.7,2.26,.98); s.quadraticCurveTo(1.7,1.24,.85,1.26);
+      s.lineTo(-1.9,1.28); s.quadraticCurveTo(-2.28,1.24,-2.3,.95); s.lineTo(-2.22,.46); });
+    profile(shape, 1.66, bevel, 4, paint, root, 0, .08);
+    const gl = new THREE.Shape(); gl.moveTo(-2.05,1.3); gl.bezierCurveTo(-1.5,1.62,-.8,1.86,-.1,1.84); gl.quadraticCurveTo(.45,1.8,.95,1.3); gl.closePath();
+    profile(gl, 1.36, .1, 4, M.glass, root);
+    const rf = new THREE.Shape(); rf.moveTo(-2.0,1.42); rf.bezierCurveTo(-1.4,1.74,-.8,1.95,-.1,1.93); rf.quadraticCurveTo(.25,1.92,.42,1.76);
+    rf.lineTo(.36,1.73); rf.quadraticCurveTo(.2,1.84,-.1,1.84); rf.bezierCurveTo(-.8,1.87,-1.4,1.66,-1.94,1.38); rf.closePath();
+    profile(rf, 1.3, .09, 3, paint, root);
+    const flare = new THREE.Shape(); flare.absarc(0,0,.74,.12,3.02,false); flare.absarc(0,0,.6,3.02,.12,true); flare.closePath();
+    [-1,1].forEach(k=>{
+      [1.42,-1.42].forEach(z=>profile(flare, .16, .035, 2, paint, root).position.set(k*.99,.53,z));
+      bar(k*.79,1.3,.02,1.86,-.08,.08,paint);                        // B pillar
+      box(.12,.18,1.4, M.carbon, k*.96,.46,0, root);                 // side skirt
+      box(.52,.1,.12, M.head, k*.6,.98,2.34, root, false).rotation.y = k*.2;
+      box(.5,.32,.1, M.carbon, k*.62,.62,2.34, root);                // corner intakes
+    });
+    box(.72,.42,.1, M.carbon, 0,.78,2.37, root);
+    [.66,.78,.9].forEach(y=>box(.66,.028,.03, M.chrome, 0,y,2.425, root));
+    box(1.8,.09,.34, M.carbon, 0,.43,2.2, root);
+    box(1.7,.09,.1, M.tail, 0,1.08,-2.37, root, false);
+    box(1.76,.34,.24, M.carbon, 0,.55,-2.24, root);
+    [-.68,-.46,.46,.68].forEach(x=>pipe(x,.56,.09));                 // quad exhaust
+    box(1.44,.06,.28, paint, 0,1.38,-2.18, root);
+    mirrors(1.06,1.42,.78);
+    if (c.spoiler) box(1.3,.05,.34, M.carbon, 0,1.64,-1.72, root).rotation.x = .3;
+  }
+
+  else if (d.style==='fastback'){      // 911-S: teardrop tail, round lamps, wide haunches
+    bevel = .16; side = .96;
+    axle = {x:.95, zf:1.4, zr:-1.4, rf:.43, rr:.45, wf:.34, wr:.44, style:'multi'};
+    shape = hull(.46, .52, s=>{ s.quadraticCurveTo(2.34,.5,2.18,.66); s.bezierCurveTo(1.8,.9,1.2,.98,.75,.98); s.lineTo(-.7,.98);
+      s.bezierCurveTo(-1.4,1.06,-1.9,.98,-2.22,.78); s.quadraticCurveTo(-2.3,.55,-2.2,.34); });
+    profile(shape, 1.6, bevel, 5, paint, root, 0, .13);
+    const gl = new THREE.Shape(); gl.moveTo(-1.75,.98); gl.bezierCurveTo(-1.0,1.26,-.5,1.46,.05,1.44); gl.quadraticCurveTo(.45,1.4,.92,.98); gl.closePath();
+    profile(gl, 1.1, .13, 5, M.glass, root);
+    const rf = new THREE.Shape(); rf.moveTo(-1.5,1.14); rf.bezierCurveTo(-.9,1.44,-.4,1.62,.08,1.56); rf.quadraticCurveTo(.28,1.54,.38,1.46);
+    rf.lineTo(.3,1.43); rf.bezierCurveTo(-.3,1.53,-.9,1.4,-1.46,1.1); rf.closePath();
+    profile(rf, 1.06, .08, 3, paint, root);
+    [-1,1].forEach(k=>{
+      pod(1.9, .31, paint, root, k*.77,.84,-1.38, .8);               // rear haunches
+      pod(1.4, .21, paint, root, k*.64,.84,1.48, .8);                // front fender crowns
+      mesh(new THREE.SphereGeometry(.11,12,10), paint, k*.64,.93,1.92, root);   // lamp bucket
+      const lens = mesh(new THREE.CircleGeometry(.14,20), M.head, k*.64,1.0,1.98, root, false); lens.rotation.x = -.9;
+      const ring = mesh(new THREE.TorusGeometry(.16,.035,8,24), M.chrome, k*.64,1.008,1.987, root, false); ring.rotation.x = -.9;
+      box(.1,.14,1.5, M.carbon, k*.93,.38,0, root);
+      bar(k*.42,.98,-1.86,1.38,-2.02,.08,M.carbon);                  // wing pedestals
+      box(.05,.2,.46, M.carbon, k*.94,1.42,-2.06, root);
+    });
+    box(1.86,.07,.4, M.carbon, 0,1.4,-2.06, root).rotation.x = .08;  // GT wing
+    box(1.5,.09,.1, M.tail, 0,.7,-2.37, root, false);
+    box(1.0,.14,.1, M.carbon, 0,.46,2.35, root);
+    box(1.7,.06,.36, M.carbon, 0,.28,2.14, root);
+    box(1.5,.18,.3, M.carbon, 0,.36,-2.2, root);
+    [-.2,.2].forEach(x=>pipe(x,.42,.095));
+    mirrors(1.04,1.1,.66);
+    if (c.spoiler) box(1.86,.09,.04, M.carbon, 0,1.48,-2.25, root);
+  }
+
+  else if (d.style==='limo'){          // Royal-V12: long wheelbase formal sedan
+    bevel = .12; side = .965; rear = [-2.12,-1.6];
+    axle = {x:.94, zf:1.55, zr:-1.5, rf:.46, rr:.46, wf:.34, wr:.36, style:'plush'};
+    shape = arched(1.55,-1.5,.47,.58,.34, s=>{ s.lineTo(2.32,.98); s.quadraticCurveTo(2.3,1.11,2.12,1.13); s.lineTo(.9,1.18);
+      s.lineTo(-1.5,1.18); s.lineTo(-2.2,1.12); s.quadraticCurveTo(-2.33,1.06,-2.32,.9); s.lineTo(-2.24,.34); });
+    profile(shape, 1.68, bevel, 3, paint, root, 0, .05);
+    const gl = new THREE.Shape(); gl.moveTo(-1.35,1.2); gl.lineTo(-1.08,1.68); gl.quadraticCurveTo(-1.0,1.74,-.8,1.74); gl.lineTo(.45,1.74);
+    gl.quadraticCurveTo(.6,1.73,.68,1.66); gl.lineTo(1.0,1.2); gl.closePath();
+    profile(gl, 1.36, .09, 2, M.glass, root);
+    const rf = new THREE.Shape(); rf.moveTo(-1.14,1.72); rf.lineTo(.62,1.73); rf.lineTo(.52,1.83); rf.lineTo(-1.02,1.83); rf.closePath();
+    profile(rf, 1.38, .07, 3, paint, root);
+    const cp = new THREE.Shape(); cp.moveTo(-1.42,1.18); cp.lineTo(-1.12,1.74); cp.lineTo(-.72,1.74); cp.lineTo(-.88,1.18); cp.closePath();
+    [-1,1].forEach(k=>{
+      profile(cp, .07, .02, 1, paint, root, k*.77);                  // formal rear pillar
+      bar(k*.79,1.22,1.02,1.75,.66,.035,M.chrome);                  // chrome window surround
+      bar(k*.79,1.76,.66,1.76,-1.08,.035,M.chrome);
+      bar(k*.79,1.75,-1.08,1.22,-1.43,.035,M.chrome);
+      bar(k*.79,1.22,-1.43,1.22,1.02,.035,M.chrome);
+      bar(k*.8,1.22,-.08,1.74,-.08,.07,M.chrome);
+      box(.02,.04,3.9, M.chrome, k*.97,.8,0, root);                  // body moulding
+      box(.06,.1,1.6, M.chrome, k*.94,.36,0, root);
+      [.4,-.5].forEach(z=>box(.04,.04,.2, M.chrome, k*.975,1.0,z, root));
+      box(.44,.18,.1, M.head, k*.66,.88,2.37, root, false);
+      box(.48,.04,.05, M.chrome, k*.66,1.0,2.39, root);
+      box(.14,.42,.1, M.tail, k*.72,.84,-2.39, root, false);
+    });
+    box(.94,.64,.08, M.chrome, 0,.76,2.37, root);                    // tall grille
+    box(.82,.54,.04, M.carbon, 0,.76,2.41, root);
+    for (let i=-4;i<=4;i++) box(.03,.54,.03, M.chrome, i*.088,.76,2.435, root);
+    mesh(new THREE.CylinderGeometry(.025,.045,.12,8), M.chrome, 0,1.23,2.2, root);       // hood ornament
+    mesh(new THREE.TorusGeometry(.075,.018,8,20), M.chrome, 0,1.36,2.2, root);
+    box(.03,.14,.02, M.chrome, 0,1.36,2.2, root);
+    [2.3,-2.3].forEach(z=>box(1.86,.11,.16, M.chrome, 0,.44,z, root));
+    [-.6,.6].forEach(x=>pipe(x,.34,.07));
+    mirrors(1.05,1.32,.9);
+    if (c.spoiler) box(1.4,.05,.2, M.carbon, 0,1.25,-2.18, root);
+  }
+
+  else {                               // Classic-35: pre-war open-wheel roadster
+    bevel = .09; side = .54; span = .6; rear = [-1.75,-1.15];
+    axle = {x:1.0, zf:1.6, zr:-1.45, rf:.52, rr:.52, wf:.22, wr:.24, style:'wire'};
+    shape = new THREE.Shape(); shape.moveTo(-1.95,.5); shape.lineTo(1.72,.5); shape.lineTo(1.72,1.14); shape.quadraticCurveTo(1.0,1.2,.15,1.18);
+    shape.lineTo(0,.98); shape.lineTo(-.9,.98); shape.lineTo(-1.02,1.1); shape.bezierCurveTo(-1.5,1.14,-2.0,.92,-2.2,.62); shape.closePath();
+    profile(shape, .86, bevel, 4, paint, root, 0, .35);
+    const fender = new THREE.Shape(); fender.moveTo(2.28,.72); fender.bezierCurveTo(2.15,1.3,1.35,1.38,1.0,.95); fender.quadraticCurveTo(.75,.55,.45,.46);
+    fender.lineTo(-.7,.46); fender.quadraticCurveTo(-.85,1.18,-1.45,1.2); fender.quadraticCurveTo(-2.05,1.18,-2.24,.72); fender.lineTo(-2.17,.69);
+    fender.quadraticCurveTo(-2.02,1.11,-1.45,1.12); fender.quadraticCurveTo(-.92,1.1,-.78,.39); fender.lineTo(.45,.39);
+    fender.quadraticCurveTo(.8,.48,1.06,.91); fender.bezierCurveTo(1.4,1.3,2.1,1.22,2.22,.7); fender.closePath();
+    [-1,1].forEach(k=>{
+      profile(fender, .32, .025, 2, paint, root, k*.98);             // sweeping fender and running board
+      for (let i=0;i<9;i++) box(.02,.34,.045, M.carbon, k*.527,.84,.36+i*.14, root, false);   // hood louvres
+      [1.6,-1.45].forEach(z=>{                                       // exposed suspension
+        rod([k*.4,.72,z],[k*.9,.52,z], .03, M.carbon);
+        rod([k*.38,.52,z-.6],[k*.9,.46,z], .025, M.chrome);
+        rod([k*.46,.56,z-.4],[k*.46,.56,z+.4], .035, M.carbon);
+      });
+      rod([k*.4,.9,1.5],[k*.86,1.12,1.6], .02, M.carbon);            // fender stay
+      rod([k*.4,.95,1.82],[k*.62,1.02,1.88], .03, M.chrome);         // headlamp stalk
+      const bowl = mesh(new THREE.SphereGeometry(.17,16,12), M.chrome, k*.64,1.04,1.9, root); bowl.scale.z = .85;
+      mesh(new THREE.CircleGeometry(.13,20), M.head, k*.64,1.04,2.052, root, false);
+      mesh(new THREE.TorusGeometry(.14,.022,8,24), M.chrome, k*.64,1.04,2.045, root, false);
+      box(.1,.1,.06, M.tail, k*.98,.86,-2.2, root, false);
+      bar(k*.47,1.18,.14,1.52,.04,.035,M.chrome);                    // windscreen posts
+    });
+    rod([-.96,.46,1.6],[.96,.46,1.6], .045, M.chrome);               // front beam axle
+    rod([-.96,.52,-1.45],[.96,.52,-1.45], .055, M.carbon);
+    box(.84,.76,.1, M.chrome, 0,.85,1.8, root);                      // radiator shell
+    box(.72,.64,.04, M.carbon, 0,.84,1.85, root);
+    for (let i=-4;i<=4;i++) box(.022,.64,.03, M.chrome, i*.075,.84,1.875, root);
+    mesh(new THREE.CylinderGeometry(.05,.06,.1,10), M.chrome, 0,1.28,1.8, root);
+    box(.04,.03,1.6, M.chrome, 0,1.243,.9, root);                    // hood hinge strip
+    box(.94,.32,.03, M.glass, 0,1.35,.09, root).rotation.x = -.28;
+    box(.98,.035,.035, M.chrome, 0,1.52,.04, root);
+    box(.8,.16,.42, M.leather, 0,1.06,-.62, root);
+    box(.84,.38,.14, M.leather, 0,1.2,-.9, root).rotation.x = -.15;
+    mesh(new THREE.TorusGeometry(.15,.025,8,18), M.tire, -.2,1.24,-.12, root).rotation.x = -.35;
+    rod([.58,.62,1.2],[.58,.56,-1.6], .05, M.chrome);                // side exhaust
+    box(1.5,.08,.08, M.chrome, 0,.48,-2.18, root);
+    if (c.spoiler) box(.74,.05,.24, M.carbon, 0,1.14,-1.5, root).rotation.x = .2;
+  }
+
+  const pts = shape.getPoints(24);
+  const topAt = z => { let y = .6; for (let i=1;i<pts.length;i++){ const a = pts[i-1], b = pts[i];
+    if (a.x!==b.x && (z-a.x)*(z-b.x)<=0) y = Math.max(y, a.y+(b.y-a.y)*(z-a.x)/(b.x-a.x)); } return y+bevel*.6; };
+  return {side, rear, topAt, span, axle};
+}
 function buildCar(c){
   const d = CATALOG[c.model], root = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({color:lin(c.color), clearcoat:1.0, roughnessMap:flake});
   const mud = new THREE.MeshStandardMaterial({color:lin('#5a4328'), roughness:1, transparent:true, depthWrite:false});
-  const wheels = [];
-  const addWheel = (x,y,z,r,w) => { const wh = bake(wheel(r,w,c.rims)); wh.position.set(x,y,z); root.add(wh); wheels.push(wh); };
+  const wheels = [], spins = c.id!==undefined;     // owned cars keep live wheels; display cars stay fully merged
+  const addWheel = (x,y,z,r,w) => {
+    const g = wheel(r,w,c.rims);
+    if (spins) g.traverse(o=>{ if (o.material===M.carbon) o.material = M.tire; });   // 2 draw calls per wheel, not 3
+    const wh = bake(g); wh.position.set(x,y,z); wh.rotation.order = 'YXZ';       // steer first, then spin on the axle
+    Object.assign(wh.userData, {r, front:z>0}); root.add(wh); wheels.push(wh);
+  };
   let skin = null;
-  if (d.style){
-    skin = silhouette(c, d, root, paint);
-    const half = skin.side;                       // same wheel positions as before
-    [-half,half].forEach(x=>{ addWheel(x*.96,.43,1.4,.43,.34); addWheel(x*.96,.43,-1.4,.43,.36); });
-  } else if (d.formula){
-    const s = new THREE.Shape();
-    s.moveTo(-2.2,.24); s.lineTo(2.3,.24); s.quadraticCurveTo(2.45,.34,2.2,.4); s.quadraticCurveTo(1.2,.56,.55,.66);
-    s.lineTo(-.35,.62); s.quadraticCurveTo(-.7,1.12,-1.15,.98); s.quadraticCurveTo(-1.8,.66,-2.2,.55); s.closePath();
-    extrude(s, .5, .13, paint, root);
-    [-.62,.62].forEach(x=>{ const p = mesh(new THREE.SphereGeometry(.5,24,14), paint, x,.43,-.45, root); p.scale.set(.65,.52,1.9); });
-    tube([[-.3,.66,-.35],[-.27,.94,.05],[0,.98,.3],[.27,.94,.05],[.3,.66,-.35]], .045, M.carbon, root);
-    tube([[0,.62,.5],[0,.98,.3]], .035, M.carbon, root);
-    mesh(new THREE.SphereGeometry(.17,16,12), M.glass, 0,.78,-.1, root);
-    box(2.15,.07,.5, M.carbon, 0,.2,2.4, root); box(1.9,.05,.28, paint, 0,.3,2.28, root);
-    const wingY = c.model==='v10' ? 1.18 : 1.05;
-    box(1.7,.09,.45, paint, 0,wingY,-2.2, root);
-    [-.85,.85].forEach(x=>{ box(.05,.45,.55, M.carbon, x,wingY-.08,-2.2, root); box(.05,.2,.55, M.carbon, x*1.26,.28,2.4, root); });
-    [-.3,.3].forEach(x=>box(.06,wingY-.45,.2, M.carbon, x,(wingY+.45)/2,-2.1, root));
-    if (c.model==='v10') box(.05,.45,1.1, paint, 0,.95,-1.35, root);
-    [[.98,1.5,.42,.38],[1.02,-1.5,.46,.5]].forEach(([x,z,r,w])=>[-1,1].forEach(k=>{
-      addWheel(k*x,r,z,r,w); tube([[k*.25,.45,z],[k*(x-.25),r,z]], .03, M.carbon, root);
+  if (d.formula){
+    skin = silhouetteB(c, d, root, paint);
+    [[.98,1.5,.42,.38],[1.02,-1.5,.46,.5]].forEach(([x,z,r,w])=>[-1,1].forEach(k=>addWheel(k*x,r,z,r,w)));
+  } else if (['suv','fastback','limo','prewar'].includes(d.style)){
+    skin = silhouetteC(c, d, root, paint);
+    const a = skin.axle;
+    [-a.x,a.x].forEach(x=>[[a.zf,a.rf,a.wf],[a.zr,a.rr,a.wr]].forEach(([z,r,w])=>{
+      const wh = sharedWheel(r, w, a.style, c.rims, spins); wh.position.set(x,r,z); wh.rotation.order = 'YXZ';
+      Object.assign(wh.userData, {r, front:z>0}); root.add(wh); wheels.push(wh);
     }));
-    box(.3,.1,.05, M.tail, 0,.4,-2.35, root, false);
   } else {
-    const R = .55, fz = 1.4, rz = -1.4, s = new THREE.Shape();
-    s.moveTo(-2.18,.34); s.lineTo(rz-R,.34); s.absarc(rz,.4,R,Math.PI,0,true); s.lineTo(fz-R,.34); s.absarc(fz,.4,R,Math.PI,0,true);
-    s.lineTo(2.18,.34); s.quadraticCurveTo(2.34,.42,2.24,d.nose);
-    s.quadraticCurveTo(1.7,d.belt+.06,.75,d.belt); s.lineTo(-1.45,d.belt);
-    s.quadraticCurveTo(-2.05,d.tail+.04,-2.22,d.tail-.08); s.quadraticCurveTo(-2.3,.55,-2.18,.34);
-    extrude(s, 1.52, .2, paint, root);
-    const o = d.cab, gl = new THREE.Shape();
-    gl.moveTo(-1.35+o,d.belt); gl.quadraticCurveTo(-.8+o,d.roof,-.25+o,d.roof); gl.lineTo(.2+o,d.roof-.01);
-    gl.quadraticCurveTo(.65+o,d.roof-.08,1.15+o,d.belt); gl.closePath();
-    extrude(gl, 1.14, .13, M.glass, root);
-    const roof = mesh(new THREE.SphereGeometry(.6,28,14), paint, 0,d.roof+.04,-.08+o, root); roof.scale.set(1.08,.13,.85);
-    [-.7,.7].forEach(x=>{
-      tube([[x,d.belt+.03,1.15+o],[x*.93,d.roof-.02,.2+o],[x*.93,d.roof,-.35+o],[x,d.belt+.03,-1.3+o]], .045, paint, root);
-      box(.2,.12,.25, paint, x*1.45,d.belt+.08,.75+o, root);
-    });
-    const half = .96;
-    [-half,half].forEach(x=>{
-      tube([[x*.99,.45,-.75],[x*1.005,.42,0],[x*.99,.45,.75]], .05, M.carbon, root);
-      if (c.model==='sf90') box(.04,.34,.5, M.carbon, x,.66,-.65, root);
-      [fz,rz].forEach(z=>tube([[x,.42,z-R],[x,.82,z-R*.68],[x,.96,z],[x,.82,z+R*.68],[x,.42,z+R]], .045, M.carbon, root));
-      addWheel(x*.96,.43,x && fz,.43,.34); addWheel(x*.96,.43,rz,.43,.36);
-    });
-    [-.55,.55].forEach(x=>{ box(.42,.09,.1, M.head, x,d.nose-.06,2.33, root, false); box(.5,.09,.1, M.tail, x,d.tail-.16,-2.32, root, false); });
-    box(1.1,.16,.1, M.carbon, 0,.45,2.33, root);
-    box(1.75,.07,.4, M.carbon, 0,.3,2.14, root);
-    box(1.5,.14,.3, M.carbon, 0,.34,-2.2, root);
-    [-.35,.35].forEach(x=>{ const e = new THREE.CylinderGeometry(.09,.09,.2,14); e.rotateX(Math.PI/2); mesh(e, M.chrome, x,.45,-2.3, root); });
-    if (c.spoiler){
-      const h = .42;
-      box(1.75,.07,.42, M.carbon, 0,d.tail+h,-1.95, root);
-      [-.55,.55].forEach(x=>box(.08,h,.18, M.carbon, x,d.tail+h/2,-1.95, root));
-    }
+    skin = ['scoop','active','aero'].includes(d.style) ? silhouetteB(c, d, root, paint) : silhouette(c, d, root, paint);
+    const half = d.style==='targa' ? 1.01 : .96;     // same wheel positions as before
+    [-half,half].forEach(x=>{ addWheel(x*.96,.43,1.4,.43,.34); addWheel(x*.96,.43,-1.4,.43,.36); });
   }
-  if (d.formula && c.spoiler) box(1.5,.06,.25, M.carbon, 0,c.model==='v10'?1.38:1.25,-2.3, root);
   // dirt splatter: flattened blobs on flanks, hood and deck
   let seed = 7; const r = ()=>(seed = (seed*9301+49297)%233280)/233280;
   const mg = new THREE.Group(); root.add(mg);
   for (let i=0;i<46;i++){
     const top = i>29, side = r()<.5?-1:1;
     const b = mesh(new THREE.SphereGeometry(.05+r()*.1,7,5), mud, 0,0,0, mg, false);
-    if (d.formula){ b.position.set(side*(top?r()*.2:.95*(.55+r()*.1)), top?.62+r()*.05:.35+r()*.2, top?.3+r()*1.2:-1.3+r()*1.8); if (!top) b.position.x = side*.94; else b.scale.set(1,.2,1.3); }
+    if (d.formula){ b.position.set(side*(top?r()*.2:.95*(.55+r()*.1)), top?.62+r()*.05:.35+r()*.2, top?.3+r()*1.2:-1.3+r()*1.8); if (!top) b.position.x = side*.84; else b.scale.set(1,.2,1.3); }
     else if (top){
-      const x = (r()-.5)*1.4, front = r()<.5, t = r();
-      const z = front ? 1.0+t*.8 : skin ? skin.rear[0]+t*(skin.rear[1]-skin.rear[0]) : -1.9+t*.5;
-      b.position.set(x, skin ? skin.topAt(z)+.008 : d.belt+.19, z); b.scale.set(1.2,.08,1.5);
-      if (skin) b.rotation.x = -Math.atan((skin.topAt(z+.1)-skin.topAt(z-.1))/.2);
+      const x = (r()-.5)*(skin.span||1.4), front = r()<.5, t = r();
+      const z = front ? 1.0+t*.8 : skin.rear[0]+t*(skin.rear[1]-skin.rear[0]);
+      b.position.set(x, skin.topAt(z)+.008, z); b.scale.set(1.2,.08,1.5);
+      b.rotation.x = -Math.atan((skin.topAt(z+.1)-skin.topAt(z-.1))/.2);
     }
-    else { b.position.set(side*(skin ? skin.side : .96), .42+r()*.34, -.9+r()*1.8); b.scale.set(.08,.8,1.5); }
+    else { b.position.set(side*skin.side, .42+r()*.34, -.9+r()*1.8); b.scale.set(.08,.8,1.5); }
   }
+  if (spins) wheels.forEach(w=>root.remove(w));   // keep them out of the static body merge
   bake(root);
-  Object.assign(root.userData, {wheels, paint, mud, clean:lin(c.color)});
+  if (spins) wheels.forEach(w=>root.add(w));
+  Object.assign(root.userData, {wheels: spins ? wheels : [], paint, mud, clean:lin(c.color)});
   setDirt(root, c.dirt);
   return root;
 }
@@ -780,8 +1087,8 @@ function makeCar(models, rough){
   c.patience = 3; return c;
 }
 const spots = [];
-[29,36.5,44,51.5].forEach((x,i)=>spots.push({zone:'market', x, z:-45, h:0, models:[['r8'],['rs','r8'],['gt'],['r8','rs','amr']][i]}));
-[-51,-40,-29].forEach((x,i)=>spots.push({zone:'garage', x, z:-48, h:0, models:[['r8','rs'],['gt','amr'],['sf90','amr','r8']][i]}));
+[29,36.5,44,51.5].forEach((x,i)=>spots.push({zone:'market', x, z:-45, h:0, models:[['r8','s911'],['rs','r8','urus'],['gt','royal'],['r8','rs','amr','s911','urus']][i]}));
+[-51,-40,-29].forEach((x,i)=>spots.push({zone:'garage', x, z:-48, h:0, models:[['r8','rs','s911','urus'],['gt','amr','royal','c35'],['sf90','amr','r8','royal','c35']][i]}));
 const priceTag = o => money(o.car.ask);
 function fillSpot(o, models){
   o.car = makeCar(models||o.models, o.zone==='garage'); o.mesh = buildCar(o.car); o.wait = 0;
@@ -830,7 +1137,7 @@ const curSlot = () => S.auc.slots.findIndex(s=>s.state!=='done');
 const nextBid = s => s.leader==='Opening' ? s.bid : s.bid+s.step;
 function mysteryCar(){
   if (Math.random()<LEGEND_ODDS) return {model:pick(['gp01','v10']), color:'#d4a017', engine:Math.round(rnd(95,100)), body:Math.round(rnd(95,100)), dirt:0, legend:Math.round((160000+Math.pow(Math.random(),2)*440000)/1000)*1000};
-  const c = makeCar(['r8','rs','gt','amr','sf90']);
+  const c = makeCar(['r8','rs','gt','amr','sf90','urus','s911','royal','c35']);
   return {model:c.model, color:c.color, engine:c.engine, body:c.body, dirt:c.dirt};
 }
 function ensureAuction(){
@@ -912,7 +1219,7 @@ function drawAuction(){
     if (s.state==='covered') h += `<div class="item">Lot ${i+1} of 4 is under the sheet.<br>Cash ${money(S.cash)}</div><div class="row">${btn('✨ UNVEIL LOT '+(i+1), ()=>unveil(i), 'g', !auctionOpen())}</div>${auctionOpen()?'':'<div class="item">The sale opens at 7 PM, or use the Auction Gate.</div>'}`;
     else if (s.state==='reveal') h += '<div class="item" style="text-align:center;font-size:16px"><b>Pulling off the sheet…</b></div>';
     else {
-      const nb = nextBid(s), body = d.formula?'Open-wheel, exposed wheels, rear wing':d.style==='targa'?'Open-top roadster, twin roll hoops':d.style==='wedge'?'Wedge coupe, tall bridge wing':'Closed-body coupe';
+      const nb = nextBid(s), body = d.look?d.look:d.formula?'Open-wheel, exposed wheels, rear wing':d.style==='targa'?'Open-top roadster, twin roll hoops':d.style==='wedge'?'Wedge coupe, tall bridge wing':d.style==='scoop'?'Teardrop supercar, roof scoop':d.style==='active'?'Track hypercar, curved active wing':d.style==='aero'?'Wedge hypercar, jet canopy, rear diffuser':'Closed-body coupe';
       h += `<div class="item">${c.legend?'<b style="color:#fde047">★ ULTRA-RARE LEGENDARY</b><br>':''}<b>${d.name}</b> · ${d.tier}<br><b style="color:${c.color}">●</b> ${body}<br>${stats(c)}<br>Est. value <b>${money(value(c))}</b> · Fully restored ${money(value(Object.assign({},c,{engine:100,body:100,dirt:0})))}</div>
         <div class="item">Current <b style="font-size:20px">${money(s.bid)}</b> (${s.leader}) · Cash ${money(S.cash)}<br>⏱ <b id="atime" style="font-size:20px">${Math.ceil(A.time)}</b>s</div>
         <div class="row">${btn('BID '+money(nb), ()=>bid(i), 'g', s.leader==='You'||nb>S.cash||!canStore())}</div>`;
@@ -1218,7 +1525,7 @@ function sleep(){
 
 /* ================= OFFICE PC: www.ApexDealer.com ================= */
 let pcTab = 'cars', loanAmt = 10000;
-const carYear = c => 2016+(c.id*7+c.model.length)%10;
+const carYear = c => CATALOG[c.model].year || 2016+(c.id*7+c.model.length)%10;
 const carKm = c => 4000+(c.id*7919+c.model.charCodeAt(0)*131)%68000;
 const carState = c => c===cargo||c===driving ? 'In Transit' : c.haul ? 'Awaiting Haul' : inBay(c) ? 'In Workshop' : c.ask&&!c.sold ? 'On Sale' : 'At Lot';
 function pcCars(){
@@ -1358,6 +1665,7 @@ function lineUp(){ const p = fromTruckLocal(0,-12.5); P.x = p.x; P.z = p.z; P.h 
 function secureCargo(){
   cargo = driving; cargoObj = cargo.mesh;
   cargoObj.children.filter(o=>o.isSprite).forEach(o=>cargoObj.remove(o));
+  cargoObj.userData.wheels.forEach(w=>w.rotation.y = 0);
   truck.add(cargoObj); cargoObj.position.set(0,1.2,-1.6); cargoObj.rotation.set(0,0,0);
   driving = 'truck'; T.v = 0; rampTarget = 0; sfx('ramp');
   dest = cargo.sold ? HOUSES[cargo.sold.house] : homePoint(); waypoint = null; routeDirty = true; releaseInputs(); toast('Car locked. Deliver to '+dest.n);
@@ -1606,9 +1914,10 @@ function update(dt){
   if (unloading){
     unloadT += dt;
     const z = -1.6-Math.max(0,Math.min(1,(unloadT-1)/2.8))*11;
+    const rolled = z-cargoObj.position.z;
     cargoObj.position.set(0, Math.max(0,Math.min(1.2,(z+9.2)/4.2*1.2)), z);
     cargoObj.rotation.x = z<-3.8 && z>-10 ? -.26 : 0;
-    cargoObj.userData.wheels.forEach(w=>w.rotation.x -= 4*dt);
+    cargoObj.userData.wheels.forEach(w=>w.rotation.x += rolled/w.userData.r);
     if (unloadT>4.4){ const p = fromTruckLocal(0,z); scene.add(cargoObj); cargoObj.position.set(p.x,.02,p.z); cargoObj.rotation.set(0,T.h,0); finishUnload(); }
   } else if (driving==='truck'){
     const old = {x:T.x,z:T.z,h:T.h}, n = drive(T, dt, 24, 9, 1.5);
@@ -1639,7 +1948,8 @@ function update(dt){
     P.y = onDeck ? Math.min(1.2,(at.z+9.2)/4.2*1.2) : 0;
     placeOwned(c);
     if (onDeck && at.z>-10 && at.z<-3.8) c.mesh.rotation.x = -.26*(Math.cos(P.h-T.h)>0?1:-1);
-    c.mesh.userData.wheels.forEach(w=>w.rotation.x += P.v*dt/.43);
+    const lock = ((input.left?1:0)-(input.right?1:0))*.42;
+    c.mesh.userData.wheels.forEach(w=>{ w.rotation.x += P.v*dt/w.userData.r; if (w.userData.front) w.rotation.y += (lock-w.rotation.y)*Math.min(1,dt*10); });
   } else {
     syncMode();
     // joystick, or WASD / arrow keys on a computer
