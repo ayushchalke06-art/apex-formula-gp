@@ -132,9 +132,9 @@ if (!window.THREE) { $('title').innerHTML = '<p>Three.js did not load. Check you
 
 /* ================= DATA ================= */
 const CATALOG = {
-  r8:   {name:'Apex R8',   tier:'Mid-Engine Coupe',   base:38000,  top:34, color:'#c81e3a', nose:.62, belt:.92, roof:1.34, tail:.92, cab:0},
-  rs:   {name:'Apex RS',   tier:'Widebody Track Coupe',base:46000, top:36, color:'#f59e0b', nose:.66, belt:.94, roof:1.38, tail:.98, cab:-.1, wing:true},
-  gt:   {name:'Apex GT',   tier:'Luxury Grand Tourer', base:62000, top:35, color:'#1d4ed8', nose:.76, belt:.98, roof:1.42, tail:.88, cab:-.45},
+  r8:   {name:'Apex R8',   tier:'80s Wedge Retro-Turbo', base:38000, top:34, color:'#c81e3a', style:'wedge'},
+  rs:   {name:'Apex RS',   tier:'Open-Top Targa Roadster', base:46000, top:36, color:'#f59e0b', style:'targa'},
+  gt:   {name:'Apex GT',   tier:'Luxury Grand Tourer', base:62000, top:35, color:'#1d4ed8', style:'gt'},
   amr:  {name:'Apex AMR',  tier:'V12 Aero Super-GT',   base:90000, top:39, color:'#047857', nose:.68, belt:.93, roof:1.34, tail:.9,  cab:-.35},
   sf90: {name:'Apex SF90', tier:'Hybrid Hypercar',     base:135000,top:43, color:'#dc2626', nose:.5,  belt:.86, roof:1.22, tail:.96, cab:.15},
   gp01: {name:'Apex GP-01',tier:'Open-Wheel Formula',  base:180000,top:46, color:'#0ea5e9', formula:true},
@@ -169,7 +169,7 @@ const pick = a => a[Math.floor(Math.random()*a.length)];
 const money = n => '$' + Math.round(n).toLocaleString('en-US');
 const level = () => 1 + Math.floor(S.xp/500);
 function value(c){
-  let v = CATALOG[c.model].base * (0.3 + 0.35*c.engine/100 + 0.35*c.body/100) * (1 - 0.15*c.dirt/100);
+  let v = (c.legend || CATALOG[c.model].base) * (0.3 + 0.35*c.engine/100 + 0.35*c.body/100) * (1 - 0.15*c.dirt/100);
   v *= 1 + (c.spoiler?.04:0) + (c.rims?.05:0) + (c.turbo?.12:0) + (c.painted?.04:0);
   return Math.round(v/100)*100;
 }
@@ -323,13 +323,160 @@ function setDirt(car, dirtPct){
   u.paint.metalness = .65*(1-d*.6); u.paint.roughness = (.2+d*.6)*1.8; u.paint.clearcoatRoughness = .03+d*.6;
   u.mud.opacity = Math.min(.95, d*1.2); u.mud.visible = d>.02;
 }
+/* ===== Upgrade 6A: distinct silhouettes (GT coupe, targa roadster, 80s wedge) ===== */
+M.leather = std('#a8642f', {roughness:.6});
+// side-profile extrude with its own bevel detail; taper pinches the nose and tail in plan view
+function profile(shape, width, bevel, segs, mat, parent, x=0, taper=0){
+  const g = new THREE.ExtrudeGeometry(shape, {depth:width, bevelEnabled:true, bevelThickness:bevel, bevelSize:bevel*.6, bevelSegments:segs, curveSegments:16});
+  g.rotateY(-Math.PI/2); g.translate(width/2, 0, 0);
+  if (taper){
+    const p = g.attributes.position;
+    for (let i=0;i<p.count;i++){ const e = Math.max(0, (Math.abs(p.getZ(i))-1.5)/.85); p.setX(i, p.getX(i)*(1-taper*e*e)); }
+    g.computeVertexNormals();
+  }
+  return mesh(g, mat, x,0,0, parent);
+}
+// teardrop fairing (lathe) lying along the car
+function pod(len, rad, mat, parent, x, y, z, flat){
+  const pts = [[0,-.5],[.45,-.42],[.8,-.2],[1,.12],[.82,.36],[.45,.47],[0,.5]].map(p=>new THREE.Vector2(p[0]*rad, p[1]*len));
+  const g = new THREE.LatheGeometry(pts, 14); g.rotateX(Math.PI/2);
+  mesh(g, mat, x,y,z, parent).scale.y = flat;
+}
+// lower body: floor and wheel arches shared, upper line supplied per model
+function hull(fry, rr, top){
+  const s = new THREE.Shape();
+  s.moveTo(-2.2,.34); s.lineTo(-1.95,.34); s.absellipse(-1.4,.4,.55,rr,Math.PI,0,true); s.lineTo(.85,.34);
+  s.absellipse(1.4,.4,.55,fry,Math.PI,0,true); s.lineTo(2.2,.34); top(s); return s;
+}
+// builds the body and returns where dirt should sit on it
+function silhouette(c, d, root, paint){
+  let shape, side = .96, bevel = .16, rear = [-1.9,-1.4];
+  const skirt = x => tube([[x*.99,.45,-.75],[x*1.005,.42,0],[x*.99,.45,.75]], .05, M.carbon, root);
+  const arches = x => [1.4,-1.4].forEach(z=>tube([[x,.42,z-.55],[x,.76,z-.4],[x,.9,z],[x,.76,z+.4],[x,.42,z+.55]], .04, M.carbon, root));
+  const mirrors = (y,z) => [-1.02,1.02].forEach(x=>{ box(.22,.12,.2, paint, x,y,z, root); box(.16,.04,.06, M.carbon, x*.93,y-.07,z, root); });
+  const lamps = (hx,hw,hy,hz,ty) => [-hx,hx].forEach(x=>{ box(hw,.08,.1, M.head, x,hy,hz, root, false); box(.5,.09,.1, M.tail, x,ty,-2.34, root, false); });
+  const pipe = (x,y,r) => { const g = new THREE.CylinderGeometry(r,r,.24,12); g.rotateX(Math.PI/2); mesh(g, M.chrome, x,y,-2.34, root);
+    const h = new THREE.CircleGeometry(r*.65,10); h.rotateY(Math.PI); mesh(h, M.tire, x,y,-2.462, root, false); };
+
+  if (d.style==='gt'){                 // long hood, cab pushed back, fastback tail
+    rear = [-2.12,-1.95];
+    shape = hull(.46, .52, s=>{ s.quadraticCurveTo(2.34,.42,2.24,.72); s.quadraticCurveTo(1.5,.96,.35,.98); s.lineTo(-1.5,.97);
+      s.quadraticCurveTo(-2.05,.98,-2.22,.84); s.quadraticCurveTo(-2.3,.55,-2.2,.34); });
+    profile(shape, 1.6, bevel, 4, paint, root, 0, .08);
+    const gl = new THREE.Shape(); gl.moveTo(-1.85,.98); gl.quadraticCurveTo(-1.15,1.33,-.6,1.39); gl.quadraticCurveTo(-.25,1.42,-.08,1.35); gl.lineTo(.55,.99); gl.closePath();
+    profile(gl, 1.14, .13, 4, M.glass, root);
+    const rf = new THREE.Shape(); rf.moveTo(-1.0,1.36); rf.quadraticCurveTo(-.5,1.48,-.08,1.41); rf.lineTo(-.08,1.47); rf.quadraticCurveTo(-.5,1.55,-1.0,1.42); rf.closePath();
+    profile(rf, 1.08, .05, 3, paint, root);
+    [-.68,.68].forEach(x=>{
+      tube([[x,1.0,.6],[x*.96,1.38,-.02],[x*.96,1.44,-.55],[x*.98,1.3,-1.2],[x*1.08,1.0,-1.88]], .05, paint, root);
+      pod(1.7, .16, paint, root, x*.62, 1.0, 1.15, .42);          // hood ridges
+    });
+    box(1.96,.06,.42, M.carbon, 0,.25,2.22, root);                // wide front splitter
+    [-.96,.96].forEach(x=>box(.05,.16,.34, M.carbon, x,.33,2.2, root));
+    box(1.05,.2,.1, M.carbon, 0,.46,2.36, root);
+    [-.3,-.1,.1,.3].forEach(x=>box(.03,.18,.03, M.chrome, x,.46,2.415, root));
+    lamps(.6, .4, .68, 2.34, .74);
+    box(1.6,.16,.3, M.carbon, 0,.34,-2.2, root);
+    [-.62,-.4,.4,.62].forEach(x=>pipe(x,.44,.085));              // quad tailpipes
+    [-.96,.96].forEach(x=>{ skirt(x); arches(x); box(.03,.05,.4, M.chrome, x*1.01,.74,.55, root); });
+    mirrors(1.08,.4);
+    if (c.spoiler){ box(1.6,.06,.34, M.carbon, 0,1.24,-2.08, root); [-.55,.55].forEach(x=>box(.07,.28,.14, M.carbon, x,1.08,-2.08, root)); }
+  }
+
+  else if (d.style==='targa'){         // open cockpit, seats, twin hoops
+    side = 1.01;
+    shape = hull(.46, .52, s=>{ s.quadraticCurveTo(2.34,.42,2.24,.66); s.quadraticCurveTo(1.7,.98,.72,.94); s.lineTo(.55,.64);
+      s.lineTo(-.85,.64); s.lineTo(-1.0,.96); s.lineTo(-1.5,.96); s.quadraticCurveTo(-2.05,1.02,-2.22,.9); s.quadraticCurveTo(-2.3,.55,-2.2,.34); });
+    profile(shape, 1.7, bevel, 4, paint, root, 0, .08);
+    const door = new THREE.Shape(); door.moveTo(-1.08,.66); door.lineTo(.8,.66); door.lineTo(.74,.96); door.quadraticCurveTo(-.15,.84,-1.08,.99); door.closePath();
+    [-.87,.87].forEach(x=>profile(door, .18, .05, 3, paint, root, x));
+    box(1.5,.03,1.4, M.carbon, 0,.745,-.15, root);                 // cockpit floor
+    box(1.52,.16,.24, M.carbon, 0,.95,.5, root);                   // dashboard
+    box(.18,.16,.9, M.carbon, 0,.82,-.15, root);                   // centre tunnel
+    const wr = new THREE.TorusGeometry(.14,.03,8,18); mesh(wr, M.tire, -.4,1.03,.3, root).rotation.x = .35;
+    [-.42,.42].forEach(x=>{
+      box(.48,.12,.5, M.leather, x,.82,-.3, root);
+      const back = box(.46,.56,.13, M.leather, x,1.08,-.62, root); back.rotation.x = -.18;
+      box(.26,.19,.12, M.leather, x,1.43,-.69, root);
+      [-.21,.21].forEach(dx=>{ box(.08,.14,.46, M.carbon, x+dx,.87,-.3, root); box(.08,.46,.12, M.carbon, x+dx,1.08,-.58, root).rotation.x = -.18; });
+      tube([[x-.25,.94,-.9],[x-.22,1.44,-.9],[x,1.57,-.9],[x+.22,1.44,-.9],[x+.25,.94,-.9]], .05, M.chrome, root);   // roll hoops
+      pod(1.0, .25, paint, root, x, 1.02, -1.42, .75);
+    });
+    // low wraparound windshield: two lathe arcs so it shows from inside and out
+    const arc = [new THREE.Vector2(.9,.92), new THREE.Vector2(.76,1.32)];
+    [arc, arc.slice().reverse()].forEach(pts=>mesh(new THREE.LatheGeometry(pts, 20, -1.15, 2.3), M.glass, 0,0,-.12, root, false));
+    const rim = []; for (let i=0;i<=8;i++){ const a = -1.15+i*2.3/8; rim.push([Math.sin(a)*.76, 1.32, -.12+Math.cos(a)*.76]); }
+    tube(rim, .03, M.carbon, root);
+    [rim[0], rim[8]].forEach(p=>tube([[p[0]*1.18,.92,p[2]-.05], p], .035, M.carbon, root));
+    // sculpted side air scoops
+    const sc = new THREE.Shape(); sc.moveTo(-.88,.46); sc.quadraticCurveTo(-.5,.5,-.2,.74); sc.quadraticCurveTo(-.55,.9,-.88,.86); sc.quadraticCurveTo(-.74,.66,-.88,.46);
+    const mouth = new THREE.Shape(); mouth.moveTo(-.86,.53); mouth.quadraticCurveTo(-.62,.58,-.42,.73); mouth.quadraticCurveTo(-.62,.82,-.86,.8); mouth.quadraticCurveTo(-.76,.66,-.86,.53);
+    [-1,1].forEach(k=>{ profile(sc, .08, .035, 2, paint, root, k*1.02); profile(mouth, .03, .01, 1, M.carbon, root, k*1.09); });
+    box(1.1,.16,.1, M.carbon, 0,.44,2.36, root);
+    box(1.75,.07,.4, M.carbon, 0,.28,2.16, root);
+    box(1.5,.14,.3, M.carbon, 0,.34,-2.2, root);
+    lamps(.58, .38, .63, 2.33, .8);
+    [-.35,.35].forEach(x=>pipe(x,.44,.09));
+    [-1.01,1.01].forEach(x=>{ skirt(x); arches(x); });
+    mirrors(1.08,.62);
+    if (c.spoiler){ box(1.75,.07,.4, M.carbon, 0,1.38,-2.0, root); [-.7,.7].forEach(x=>box(.08,.4,.18, M.carbon, x,1.18,-2.0, root)); }
+  }
+
+  else {                                // 80s wedge: flat planes, flares, bridge wing
+    bevel = .08;
+    shape = hull(.36, .52, s=>{ s.lineTo(2.34,.6); s.lineTo(.55,1.02); s.lineTo(-2.14,1.02); s.lineTo(-2.28,.92); s.lineTo(-2.2,.34); });
+    profile(shape, 1.76, bevel, 1, paint, root);
+    const gl = new THREE.Shape(); gl.moveTo(-1.25,1.02); gl.lineTo(-.72,1.38); gl.lineTo(-.05,1.36); gl.lineTo(.85,.98); gl.closePath();
+    profile(gl, 1.24, .08, 1, M.glass, root);
+    const rf = new THREE.Shape(); rf.moveTo(-.74,1.39); rf.lineTo(-.04,1.37); rf.lineTo(-.04,1.45); rf.lineTo(-.7,1.47); rf.closePath();
+    profile(rf, 1.22, .04, 1, paint, root);
+    [-.68,.68].forEach(x=>{ tube([[x,1.04,.86],[x,1.42,-.05]], .045, paint, root); tube([[x,1.43,-.72],[x,1.06,-1.28]], .075, paint, root); });
+    [-.42,.42].forEach(x=>{                                         // twin hood vents
+      box(.44,.03,.56, M.carbon, x,.885,1.35, root).rotation.x = .23;
+      [-.17,0,.17].forEach(dz=>box(.4,.035,.06, M.chrome, x,.902-dz*.23,1.35+dz, root).rotation.x = .23);
+    });
+    // wide flared arches
+    const flare = new THREE.Shape();
+    flare.moveTo(-.68,.42); flare.lineTo(-.46,.94); flare.lineTo(.46,.94); flare.lineTo(.68,.42); flare.lineTo(.51,.42); flare.lineTo(.34,.8); flare.lineTo(-.34,.8); flare.lineTo(-.51,.42); flare.closePath();
+    [1.4,-1.4].forEach(z=>[-1,1].forEach(k=>{ profile(flare, .2, .035, 1, paint, root, k*1.02).position.z = z; }));
+    [-1,1].forEach(k=>{
+      box(.08,.14,1.44, M.carbon, k*.97,.33,0, root);
+      [.52,.64,.76].forEach(y=>box(.03,.05,.6, M.carbon, k*.965,y,-.4, root));   // side strakes
+    });
+    box(1.86,.07,.34, M.carbon, 0,.29,2.22, root);
+    box(1.2,.1,.08, M.carbon, 0,.4,2.37, root);
+    lamps(.6, .46, .52, 2.35, .78);
+    box(.7,.09,.08, M.carbon, 0,.78,-2.34, root);
+    box(1.6,.2,.3, M.carbon, 0,.36,-2.2, root);
+    [-.6,.6].forEach(x=>pipe(x,.42,.1));
+    mirrors(1.1,.6);
+    // tall bridge wing: one piece, legs and deck, spanning the tail
+    const br = new THREE.Shape();
+    br.moveTo(-.98,.96); br.lineTo(-.94,1.48); br.quadraticCurveTo(-.92,1.6,-.8,1.6); br.lineTo(.8,1.6); br.quadraticCurveTo(.92,1.6,.94,1.48); br.lineTo(.98,.96);
+    br.lineTo(.8,.96); br.lineTo(.78,1.48); br.lineTo(-.78,1.48); br.lineTo(-.8,.96); br.closePath();
+    const bg = new THREE.ExtrudeGeometry(br, {depth:.34, bevelEnabled:true, bevelThickness:.03, bevelSize:.02, bevelSegments:2, curveSegments:8});
+    mesh(bg, paint, 0,0,-2.18, root);
+    if (c.spoiler) box(1.86,.11,.06, M.carbon, 0,1.67,-2.14, root);   // tuned: carbon flap
+  }
+
+  // outline samples let the dirt follow each body's real upper surface
+  const pts = shape.getPoints(24);
+  const topAt = z => { let y = .6; for (let i=1;i<pts.length;i++){ const a = pts[i-1], b = pts[i];
+    if (a.x!==b.x && (z-a.x)*(z-b.x)<=0) y = Math.max(y, a.y+(b.y-a.y)*(z-a.x)/(b.x-a.x)); } return y+bevel*.6; };
+  return {side, rear, topAt};
+}
 function buildCar(c){
   const d = CATALOG[c.model], root = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({color:lin(c.color), clearcoat:1.0, roughnessMap:flake});
   const mud = new THREE.MeshStandardMaterial({color:lin('#5a4328'), roughness:1, transparent:true, depthWrite:false});
   const wheels = [];
   const addWheel = (x,y,z,r,w) => { const wh = bake(wheel(r,w,c.rims)); wh.position.set(x,y,z); root.add(wh); wheels.push(wh); };
-  if (d.formula){
+  let skin = null;
+  if (d.style){
+    skin = silhouette(c, d, root, paint);
+    const half = skin.side;                       // same wheel positions as before
+    [-half,half].forEach(x=>{ addWheel(x*.96,.43,1.4,.43,.34); addWheel(x*.96,.43,-1.4,.43,.36); });
+  } else if (d.formula){
     const s = new THREE.Shape();
     s.moveTo(-2.2,.24); s.lineTo(2.3,.24); s.quadraticCurveTo(2.45,.34,2.2,.4); s.quadraticCurveTo(1.2,.56,.55,.66);
     s.lineTo(-.35,.62); s.quadraticCurveTo(-.7,1.12,-1.15,.98); s.quadraticCurveTo(-1.8,.66,-2.2,.55); s.closePath();
@@ -354,7 +501,7 @@ function buildCar(c){
     s.lineTo(2.18,.34); s.quadraticCurveTo(2.34,.42,2.24,d.nose);
     s.quadraticCurveTo(1.7,d.belt+.06,.75,d.belt); s.lineTo(-1.45,d.belt);
     s.quadraticCurveTo(-2.05,d.tail+.04,-2.22,d.tail-.08); s.quadraticCurveTo(-2.3,.55,-2.18,.34);
-    extrude(s, c.model==='rs'?1.62:1.52, .2, paint, root);
+    extrude(s, 1.52, .2, paint, root);
     const o = d.cab, gl = new THREE.Shape();
     gl.moveTo(-1.35+o,d.belt); gl.quadraticCurveTo(-.8+o,d.roof,-.25+o,d.roof); gl.lineTo(.2+o,d.roof-.01);
     gl.quadraticCurveTo(.65+o,d.roof-.08,1.15+o,d.belt); gl.closePath();
@@ -364,10 +511,10 @@ function buildCar(c){
       tube([[x,d.belt+.03,1.15+o],[x*.93,d.roof-.02,.2+o],[x*.93,d.roof,-.35+o],[x,d.belt+.03,-1.3+o]], .045, paint, root);
       box(.2,.12,.25, paint, x*1.45,d.belt+.08,.75+o, root);
     });
-    const half = (c.model==='rs'?.81:.76) + .2;
+    const half = .96;
     [-half,half].forEach(x=>{
       tube([[x*.99,.45,-.75],[x*1.005,.42,0],[x*.99,.45,.75]], .05, M.carbon, root);
-      if (c.model==='r8' || c.model==='sf90') box(.04,.34,.5, M.carbon, x,.66,-.65, root);
+      if (c.model==='sf90') box(.04,.34,.5, M.carbon, x,.66,-.65, root);
       [fz,rz].forEach(z=>tube([[x,.42,z-R],[x,.82,z-R*.68],[x,.96,z],[x,.82,z+R*.68],[x,.42,z+R]], .045, M.carbon, root));
       addWheel(x*.96,.43,x && fz,.43,.34); addWheel(x*.96,.43,rz,.43,.36);
     });
@@ -376,9 +523,9 @@ function buildCar(c){
     box(1.75,.07,.4, M.carbon, 0,.3,2.14, root);
     box(1.5,.14,.3, M.carbon, 0,.34,-2.2, root);
     [-.35,.35].forEach(x=>{ const e = new THREE.CylinderGeometry(.09,.09,.2,14); e.rotateX(Math.PI/2); mesh(e, M.chrome, x,.45,-2.3, root); });
-    if (c.spoiler || d.wing){
-      const h = c.spoiler ? .42 : .2;
-      box(1.75,.07,.42, c.spoiler?M.carbon:paint, 0,d.tail+h,-1.95, root);
+    if (c.spoiler){
+      const h = .42;
+      box(1.75,.07,.42, M.carbon, 0,d.tail+h,-1.95, root);
       [-.55,.55].forEach(x=>box(.08,h,.18, M.carbon, x,d.tail+h/2,-1.95, root));
     }
   }
@@ -390,8 +537,13 @@ function buildCar(c){
     const top = i>29, side = r()<.5?-1:1;
     const b = mesh(new THREE.SphereGeometry(.05+r()*.1,7,5), mud, 0,0,0, mg, false);
     if (d.formula){ b.position.set(side*(top?r()*.2:.95*(.55+r()*.1)), top?.62+r()*.05:.35+r()*.2, top?.3+r()*1.2:-1.3+r()*1.8); if (!top) b.position.x = side*.94; else b.scale.set(1,.2,1.3); }
-    else if (top){ b.position.set((r()-.5)*1.4, d.belt+.19, (r()<.5? 1.0+r()*.8 : -1.9+r()*.5)); b.scale.set(1.2,.08,1.5); }
-    else { b.position.set(side*((c.model==='rs'?.81:.76)+.2), .42+r()*.34, -.9+r()*1.8); b.scale.set(.08,.8,1.5); }
+    else if (top){
+      const x = (r()-.5)*1.4, front = r()<.5, t = r();
+      const z = front ? 1.0+t*.8 : skin ? skin.rear[0]+t*(skin.rear[1]-skin.rear[0]) : -1.9+t*.5;
+      b.position.set(x, skin ? skin.topAt(z)+.008 : d.belt+.19, z); b.scale.set(1.2,.08,1.5);
+      if (skin) b.rotation.x = -Math.atan((skin.topAt(z+.1)-skin.topAt(z-.1))/.2);
+    }
+    else { b.position.set(side*(skin ? skin.side : .96), .42+r()*.34, -.9+r()*1.8); b.scale.set(.08,.8,1.5); }
   }
   bake(root);
   Object.assign(root.userData, {wheels, paint, mud, clean:lin(c.color)});
@@ -548,7 +700,7 @@ let driving = 'truck';           // 'truck' | owned car object | null (on foot)
 let cargo = null, cargoObj = null, dest = null, waypoint = null, unloading = false, unloadT = 0, job = null;
 const P = {x:0, z:0, h:0, v:0, y:0};   // the car being driven
 const F = {x:0, z:0, h:0, v:0};        // dealer on foot
-let camHood = false, autoGas = false, quality = 0, running = false, modalOpen = null, auction = null;
+let camHood = false, autoGas = false, quality = 0, running = false, modalOpen = null;
 const lot = () => LOTS[(S.lot||1)-1];
 const bays = () => S.lot===3 ? [SHOP,SHOP2] : [SHOP];
 const inBay = c => bays().some(b=>Math.hypot(c.x-b[0], c.z-b[1]) < 3);
@@ -591,21 +743,32 @@ function show(name, title, html){
   $('card').innerHTML = `<h2><span>${title}</span>${btn('✕', closeModal)}</h2>${html}`;
   $('modal').style.display = 'flex'; $('card').scrollTop = fresh ? 0 : top;
 }
-function closeModal(){ modalOpen = null; auction = null; $('modal').style.display = 'none'; }
+function closeModal(){ modalOpen = null; $('modal').style.display = 'none'; }
 const stats = c => `Engine <b>${c.engine}%</b> · Body <b>${c.body}%</b> · Dirt <b>${Math.round(c.dirt)}%</b>`;
 
 /* ================= OWNED CARS ================= */
 function refreshCar(c){
   dropCar(c.mesh); c.mesh = buildCar(c); scene.add(c.mesh);
   if (c.sold){ const l = label('SOLD — READY FOR DELIVERY', '#4ade80', 6); l.position.y = 2.9; c.mesh.add(l); }
+  else if (c.haul){ const l = label('OWNED — HAUL TO LOT', '#fbbf24', 6); l.position.y = 2.9; c.mesh.add(l); }
   placeOwned(c);
 }
 function placeOwned(c){ const p = posOf(c); c.mesh.position.set(p.x, c===driving?P.y+.02:(inBay(c)?.12:inArea(c.x,c.z)?.07:.02), p.z); c.mesh.rotation.set(0,p.h,0,'YXZ'); }
-function addCar(car, price){
-  const slot = freeSlot() || {x:SHOP[0], z:SHOP[1], h:Math.PI};
+const homePoint = () => ({n:'your Dealership Lot', x:lot().x0-7, z:32, lot:true});   // just outside the truck gate
+const loadable = c => !!(c.sold || c.haul);
+const nearDest = () => dest.lot ? inArea(T.x,T.z,14) : Math.hypot(T.x-dest.x,T.z-dest.z)<11;
+const AUCTION_PICKUP = [[-52,38],[-28,38],[-52,46],[-28,46],[-55,30],[-25,30],[-47,25],[-33,25],[-55,22],[-25,22]];
+function pickupSpot(o){   // where a bought car waits: its sales bay, or beside the auction stage
+  if (o.zone!=='auction') return {x:o.x, z:o.z, h:o.h};
+  const p = AUCTION_PICKUP.find(([x,z])=>!truckHit(x,z,2.5) && !S.cars.some(c=>c!==cargo && Math.hypot(posOf(c).x-x, posOf(c).z-z)<5)) || AUCTION_PICKUP[0];
+  return {x:p[0], z:p[1], h:0};
+}
+function addCar(car, price, o){
+  const slot = pickupSpot(o);
   S.cash -= price; S.xp += 50;
-  const c = {id:S.nextId++, model:car.model, color:car.color, engine:car.engine, body:car.body, dirt:car.dirt, paid:price, x:slot.x, z:slot.z, h:slot.h, sold:null};
-  S.cars.push(c); refreshCar(c); sfx('cash'); save(); toast(CATALOG[c.model].name+' delivered to your lot');
+  const c = {id:S.nextId++, model:car.model, color:car.color, engine:car.engine, body:car.body, dirt:car.dirt, paid:price, legend:car.legend, x:slot.x, z:slot.z, h:slot.h, sold:null, haul:true};
+  S.cars.push(c); refreshCar(c); waypoint = homePoint(); routeDirty = true; sfx('cash'); save();
+  toast(CATALOG[c.model].name+' is yours. Haul it to your lot'+(c.engine>25?' or drive it back.':' (engine too weak to drive).'));
 }
 
 /* ================= FOR-SALE CARS AT THE THREE ZONES ================= */
@@ -619,18 +782,17 @@ function makeCar(models, rough){
 const spots = [];
 [29,36.5,44,51.5].forEach((x,i)=>spots.push({zone:'market', x, z:-45, h:0, models:[['r8'],['rs','r8'],['gt'],['r8','rs','amr']][i]}));
 [-51,-40,-29].forEach((x,i)=>spots.push({zone:'garage', x, z:-48, h:0, models:[['r8','rs'],['gt','amr'],['sf90','amr','r8']][i]}));
-[-2.6,2.6].forEach(dx=>spots.push({zone:'auction', x:STAGE.x+dx, z:STAGE.z, h:Math.PI, dx, models:['sf90','gp01','v10']}));
-const priceTag = o => o.zone==='auction' ? 'Est. '+money(value(o.car)) : money(o.car.ask);
+const priceTag = o => money(o.car.ask);
 function fillSpot(o, models){
   o.car = makeCar(models||o.models, o.zone==='garage'); o.mesh = buildCar(o.car); o.wait = 0;
-  if (o.zone==='auction'){ o.mesh.position.set(o.dx,.72,0); o.mesh.rotation.y = Math.PI; stage.add(o.mesh); }
-  else { o.mesh.position.set(o.x,.08,o.z); o.mesh.rotation.y = o.h; scene.add(o.mesh); }
+  o.mesh.position.set(o.x,.08,o.z); o.mesh.rotation.y = o.h; scene.add(o.mesh);
   tagSpot(o);
 }
 function tagSpot(o){
   if (o.tag){ o.mesh.remove(o.tag); o.tag.material.map.dispose(); o.tag.material.dispose(); }
   o.tag = label(CATALOG[o.car.model].name, ZONES[o.zone].c, 3.8, priceTag(o)); o.tag.position.y = 2.6; o.mesh.add(o.tag);
 }
+const spotTaken = o => S.cars.some(c=>c!==cargo && Math.hypot(posOf(c).x-o.x, posOf(c).z-o.z)<5);
 function sellSpot(o){ dropCar(o.mesh); o.mesh = o.tag = o.car = null; o.wait = 25; }
 const sellers = [];
 spots.filter(o=>o.zone!=='auction').forEach((o,i)=>{
@@ -647,44 +809,149 @@ function openSeller(o){
   const c = o.car, d = CATALOG[c.model], full = !canStore();
   const offer = f => { const p = Math.round(c.ask*f/100)*100;
     return btn('Offer '+money(p), ()=>{
-      if (p>=c.min){ sellSpot(o); addCar(c,p); return closeModal(); }
+      if (p>=c.min){ sellSpot(o); addCar(c,p,o); return closeModal(); }
       c.patience--; sfx('no');
       if (c.patience<=0){ sellSpot(o); closeModal(); return toast('Seller walked away!'); }
       c.ask = Math.max(c.min, Math.round(c.ask*.97/100)*100); tagSpot(o); toast('Too low. Counter-offer: '+money(c.ask)); openSeller(o);
     }, '', full || p>S.cash); };
   show('seller', '🔍 '+d.name, `<div class="item"><b style="color:${c.color}">●</b> ${d.tier}<br>${stats(c)}<br>After full restore: <b>${money(value({model:c.model,engine:100,body:100,dirt:0}))}</b><br>Asking <b style="font-size:18px">${money(c.ask)}</b><br>Seller patience ${'●'.repeat(c.patience)}</div>
     ${full?'<div class="item">Your lot has no free space. Sell a car or expand the lot at the office PC.</div>':''}
-    <div class="row">${btn('Buy '+money(c.ask), ()=>{ sellSpot(o); addCar(c,c.ask); closeModal(); }, 'g', full||c.ask>S.cash)}${offer(.92)}${offer(.85)}${offer(.75)}</div>`);
+    <div class="row">${btn('Buy '+money(c.ask), ()=>{ sellSpot(o); addCar(c,c.ask,o); closeModal(); }, 'g', full||c.ask>S.cash)}${offer(.92)}${offer(.85)}${offer(.75)}</div>`);
 }
 
-/* ================= LIVE AUCTION ================= */
-function startAuction(o){
-  if (!o.lot){ const bid = Math.round(value(o.car)*.55/100)*100; o.lot = {bid, step:Math.max(1000, Math.round(bid*.06/500)*500), limit:value(o.car)*rnd(.72,1.05), leader:'Opening'}; }
-  auction = {o, time:10, next:rnd(1.5,3), done:false}; drawAuction();
+/* ================= MYSTERY NIGHT AUCTION ================= */
+const AUC_OPEN = 1140, BID_TIME = 10, REVEAL_TIME = 1.8, LEGEND_ODDS = .015;   // 19:00, seconds, seconds, per slot
+const SLOT_X = [4.5,1.5,-1.5,-4.5];                  // lot 1 is on the bidder's left
+const GATE = {x:-40, z:27};
+const aucViews = [];                                 // 3D objects for each slot (never saved)
+let A = {time:BID_TIME, next:2, reveal:0}, aucDrawnOpen = null;
+const auctionOpen = () => S.min>=AUC_OPEN || S.gateDay===S.day;
+const curSlot = () => S.auc.slots.findIndex(s=>s.state!=='done');
+const nextBid = s => s.leader==='Opening' ? s.bid : s.bid+s.step;
+function mysteryCar(){
+  if (Math.random()<LEGEND_ODDS) return {model:pick(['gp01','v10']), color:'#d4a017', engine:Math.round(rnd(95,100)), body:Math.round(rnd(95,100)), dirt:0, legend:Math.round((160000+Math.pow(Math.random(),2)*440000)/1000)*1000};
+  const c = makeCar(['r8','rs','gt','amr','sf90']);
+  return {model:c.model, color:c.color, engine:c.engine, body:c.body, dirt:c.dirt};
+}
+function ensureAuction(){
+  if (S.auc && (S.auc.day===S.day || S.auc.slots.some(s=>s.state==='live'||s.state==='reveal'))) return;
+  S.auc = {day:S.day, last:'', slots:SLOT_X.map(()=>{
+    const car = mysteryCar(), bid = Math.round(value(car)*.55/100)*100;
+    return {car, state:'covered', bid, step:Math.max(1000, Math.round(bid*.06/500)*500), limit:value(car)*rnd(.72,1.05), leader:'Opening', sold:false};
+  })};
+  syncStage(); save();
+}
+/* ----- stage lighting and the Auction Gate ----- */
+const showLights = new THREE.Group(); stage.add(showLights);
+(function(){
+  const glow = (color, opacity) => new THREE.MeshBasicMaterial({color:lin(color), transparent:true, opacity, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide});
+  const steel = std('#334155',{metalness:.7,roughness:.35});
+  [-6.3,6.3].forEach(x=>box(.22,6.6,.22, steel, x,3.9,1, stage,false));
+  box(12.8,.25,.25, steel, 0,7.2,1, stage,false);
+  SLOT_X.forEach(x=>{
+    mesh(new THREE.CylinderGeometry(.22,.34,.4,12), M.carbon, x,6.95,1, stage,false);
+    const beam = mesh(new THREE.CylinderGeometry(.22,1.35,6.1,24,1,true), glow('#fff1c1',.09), x,3.8,.5, showLights,false); beam.rotation.x = .16;
+    const pool = mesh(new THREE.CircleGeometry(1.4,32), glow('#fbbf24',.35), x,.73,0, showLights,false); pool.rotation.x = -Math.PI/2; pool.scale.y = 1.8;
+    mesh(new THREE.SphereGeometry(.17,10,8), M.head, x,6.72,.98, showLights,false);
+  });
+  const gold = std('#fbbf24',{metalness:.7,roughness:.3});
+  [-4,4].forEach(dx=>{ box(.6,5,.6, std('#3b2f63'), GATE.x+dx,2.5,GATE.z); box(.75,.3,.75, gold, GATE.x+dx,5.1,GATE.z); colliders.push({x:GATE.x+dx, z:GATE.z, hw:.3, hd:.3}); });
+  box(8.6,.5,.4, gold, GATE.x,5.5,GATE.z);
+  const l = label('AUCTION GATE','#fbbf24',6,'Night sale from 7 PM'); l.position.set(GATE.x,6.7,GATE.z); scene.add(l);
+})();
+const clothMat = new THREE.MeshStandardMaterial({color:lin('#7f1d3a'), roughness:.75, metalness:.15, side:THREE.DoubleSide});
+function drape(){   // one generic silhouette, so the sheet gives nothing away
+  const g = new THREE.PlaneGeometry(2.8,5.3,28,48); g.rotateX(-Math.PI/2);
+  const p = g.attributes.position, fall = t => t<.72 ? 1 : Math.max(0, 1-Math.pow((t-.72)/.28,2));
+  for (let i=0;i<p.count;i++){
+    const x = p.getX(i), z = p.getZ(i), u = Math.abs(x)/1.4, v = Math.abs(z)/2.65;
+    const top = 1.25 + .45*Math.exp(-Math.pow((z-.1)/1.15,2)) - .1*u*u;
+    const fold = .07*Math.sin(z*8+x*2)*u*u*u + .06*Math.sin(x*11)*v*v*v + .02*Math.sin(x*5+z*4);
+    p.setY(i, Math.max(.03, .05+top*fall(u)*fall(v)+fold));
+  }
+  g.computeVertexNormals(); return g;
+}
+function slotTag(i){
+  const s = S.auc.slots[i], v = aucViews[i];
+  if (v.tag){ stage.remove(v.tag); v.tag.material.map.dispose(); v.tag.material.dispose(); }
+  const hidden = s.state==='covered';
+  v.tag = label(hidden?'LOT '+(i+1):s.sold?'SOLD':CATALOG[s.car.model].name, s.car.legend&&!hidden?'#fde047':'#fbbf24', 2.8, hidden?'??? MYSTERY':s.sold?'Lot '+(i+1):s.car.legend?'★ LEGENDARY':'Lot '+(i+1));
+  v.tag.position.set(SLOT_X[i], 3, 0); stage.add(v.tag);
+}
+function syncStage(){
+  S.auc.slots.forEach((s,i)=>{
+    const old = aucViews[i];
+    if (old){ dropCar(old.car); if (old.sheet){ stage.remove(old.sheet); old.sheet.geometry.dispose(); } if (old.tag){ stage.remove(old.tag); old.tag.material.map.dispose(); old.tag.material.dispose(); } }
+    const v = aucViews[i] = {car:null, sheet:null, tag:null};
+    if (!s.sold){
+      v.car = buildCar(s.car); v.car.position.set(SLOT_X[i],.72,0); v.car.rotation.y = Math.PI; v.car.visible = s.state!=='covered'; stage.add(v.car);
+      if (s.state==='covered' || s.state==='reveal') v.sheet = mesh(drape(), clothMat, SLOT_X[i],.72,0, stage);
+    }
+    slotTag(i);
+  });
+}
+/* ----- auctioneer ----- */
+function openAuction(){ ensureAuction(); drawAuction(); }
+function unveil(i){
+  const s = S.auc.slots[i];
+  if (i!==curSlot() || s.state!=='covered' || !auctionOpen()) return;
+  s.state = 'reveal'; A = {time:BID_TIME, next:rnd(1.5,4), reveal:0};
+  aucViews[i].car.visible = true; slotTag(i); sfx('ramp'); save(); drawAuction();
+}
+function bid(i){
+  const s = S.auc.slots[i], nb = nextBid(s);
+  if (s.state!=='live' || s.leader==='You' || nb>S.cash || !canStore()) return;
+  s.bid = nb; s.leader = 'You'; A.time = BID_TIME; A.next = rnd(1.5,6); save(); drawAuction();
 }
 function drawAuction(){
-  const a = auction, o = a.o, c = a.car || o.car, d = CATALOG[c.model], L = a.lot || o.lot, nb = L.leader==='Opening' ? L.bid : L.bid+L.step;
-  let h = `<div class="item">${d.tier}<br>${stats(c)}<br>Est. value ${money(value(c))} · Cash ${money(S.cash)}<br>Current <b style="font-size:20px">${money(L.bid)}</b> (${L.leader})<br>`;
-  if (a.done) h += `<b>${a.result}</b></div>`;
-  else h += `⏱ <span id="atime">${Math.ceil(a.time)}</span>s</div><div class="row">${btn('BID '+money(nb), ()=>{ L.bid = nb; L.leader = 'You'; a.time = 6; a.next = rnd(1,2.8); drawAuction(); }, 'g', L.leader==='You'||nb>S.cash||!canStore())}</div>`;
-  if (!a.done && L.leader!=='You' && nb>S.cash) h += '<div class="item">Not enough cash for this bid.</div>';
-  if (!canStore() && !a.done) h += '<div class="item">Your lot has no free space, so you cannot bid.</div>';
-  show('auction', '🔨 '+d.name, h);
+  const i = curSlot(), list = S.auc.slots.map((s,n)=>`${n===i?'▶ ':''}Lot ${n+1}: ${s.sold?'SOLD':s.state==='done'?'Passed':s.state==='covered'?'???':CATALOG[s.car.model].name}`).join(' · ');
+  let h = `<div class="item">${list}${S.auc.last?`<br><b>${S.auc.last}</b>`:''}</div>`;
+  if (i<0) h += '<div class="item">All four lots are closed. A new set of mystery cars arrives tomorrow.</div>';
+  else {
+    const s = S.auc.slots[i], c = s.car, d = CATALOG[c.model];
+    if (s.state==='covered') h += `<div class="item">Lot ${i+1} of 4 is under the sheet.<br>Cash ${money(S.cash)}</div><div class="row">${btn('✨ UNVEIL LOT '+(i+1), ()=>unveil(i), 'g', !auctionOpen())}</div>${auctionOpen()?'':'<div class="item">The sale opens at 7 PM, or use the Auction Gate.</div>'}`;
+    else if (s.state==='reveal') h += '<div class="item" style="text-align:center;font-size:16px"><b>Pulling off the sheet…</b></div>';
+    else {
+      const nb = nextBid(s), body = d.formula?'Open-wheel, exposed wheels, rear wing':d.style==='targa'?'Open-top roadster, twin roll hoops':d.style==='wedge'?'Wedge coupe, tall bridge wing':'Closed-body coupe';
+      h += `<div class="item">${c.legend?'<b style="color:#fde047">★ ULTRA-RARE LEGENDARY</b><br>':''}<b>${d.name}</b> · ${d.tier}<br><b style="color:${c.color}">●</b> ${body}<br>${stats(c)}<br>Est. value <b>${money(value(c))}</b> · Fully restored ${money(value(Object.assign({},c,{engine:100,body:100,dirt:0})))}</div>
+        <div class="item">Current <b style="font-size:20px">${money(s.bid)}</b> (${s.leader}) · Cash ${money(S.cash)}<br>⏱ <b id="atime" style="font-size:20px">${Math.ceil(A.time)}</b>s</div>
+        <div class="row">${btn('BID '+money(nb), ()=>bid(i), 'g', s.leader==='You'||nb>S.cash||!canStore())}</div>`;
+      if (s.leader!=='You' && nb>S.cash) h += '<div class="item">Not enough cash for this bid.</div>';
+      if (!canStore()) h += '<div class="item">Your lot has no free space, so you cannot bid.</div>';
+    }
+  }
+  show('auction', '🔨 Mystery Night Auction', h);
+}
+function hammer(i){
+  const s = S.auc.slots[i], name = CATALOG[s.car.model].name;
+  s.state = 'done'; s.sold = s.leader!=='Opening';
+  if (s.leader==='You' && (s.bid>S.cash || !canStore())){ s.sold = false; S.auc.last = `Lot ${i+1} passed: you could not complete the purchase.`; }
+  else if (s.leader==='You'){ addCar(s.car, s.bid, {zone:'auction'}); S.auc.last = `SOLD! ${name} is yours for ${money(s.bid)}.`; }
+  else if (s.sold) S.auc.last = `SOLD! ${s.leader} won the ${name} for ${money(s.bid)}.`;
+  else S.auc.last = `Lot ${i+1} passed: no bids for the ${name}.`;
+  syncStage(); save();
+  if (modalOpen==='auction') drawAuction(); else toast(S.auc.last);
 }
 function tickAuction(dt){
-  const a = auction; if (!a || a.done) return;
-  const o = a.o, L = o.lot, before = Math.ceil(a.time); a.time -= dt; a.next -= dt;
-  let redraw = false;
-  if (Math.ceil(a.time)!==before && $('atime')) $('atime').textContent = Math.max(0,Math.ceil(a.time));
-  const nb = L.leader==='Opening' ? L.bid : L.bid+L.step;
-  if (a.next<=0 && a.time>0){ a.next = rnd(1.5,3.5); if (nb<=L.limit){ const p = pick(bidders); L.bid = nb; L.leader = p.userData.name; p.userData.wave = 1.4; a.time = 6; redraw = true; } }
-  if (a.time<=0){
-    a.done = true; redraw = true; a.car = o.car; a.lot = L; o.lot = null;
-    if (L.leader==='You' && L.bid<=S.cash && canStore()){ sellSpot(o); addCar(a.car, L.bid); a.result = 'SOLD TO YOU!'; }
-    else if (L.leader!=='Opening'){ sellSpot(o); a.result = L.leader+' won this lot.'; }
-    else a.result = 'No bids. The car stays on the stage.';
+  ensureAuction();
+  const open = auctionOpen(), i = curSlot(), s = S.auc.slots[i];
+  showLights.visible = open || (!!s && (s.state==='reveal'||s.state==='live'));
+  if (open!==aucDrawnOpen){ aucDrawnOpen = open; if (modalOpen==='auction') drawAuction(); }
+  if (!s) return;
+  if (s.state==='reveal'){
+    const v = aucViews[i], k = Math.min(1, (A.reveal += dt)/REVEAL_TIME);
+    if (v.sheet){ v.sheet.position.set(SLOT_X[i], .72+k*k*5, k*k*2); v.sheet.scale.set(1-.6*k, 1, 1-.6*k); }
+    if (k>=1){ s.state = 'live'; syncStage(); sfx('cash'); save(); if (modalOpen==='auction') drawAuction(); }
+  } else if (s.state==='live'){
+    const before = Math.ceil(A.time); A.time -= dt; A.next -= dt;
+    if (A.time<=0) return hammer(i);
+    if (Math.ceil(A.time)!==before && $('atime')) $('atime').textContent = Math.ceil(A.time);
+    if (A.next<=0){
+      A.next = rnd(1.5,6);
+      const nb = nextBid(s), rivals = bidders.filter(p=>p.userData.name!==s.leader);
+      if (nb<=s.limit){ const p = pick(rivals); s.bid = nb; s.leader = p.userData.name; p.userData.wave = 1.4; A.time = BID_TIME; sfx('tap'); save(); if (modalOpen==='auction') drawAuction(); }
+    }
   }
-  if (redraw) drawAuction();
 }
 
 /* ================= WORKSHOP (hands-on) ================= */
@@ -953,7 +1220,7 @@ function sleep(){
 let pcTab = 'cars', loanAmt = 10000;
 const carYear = c => 2016+(c.id*7+c.model.length)%10;
 const carKm = c => 4000+(c.id*7919+c.model.charCodeAt(0)*131)%68000;
-const carState = c => c===cargo||c===driving ? 'In Transit' : inBay(c) ? 'In Workshop' : c.ask&&!c.sold ? 'On Sale' : 'At Lot';
+const carState = c => c===cargo||c===driving ? 'In Transit' : c.haul ? 'Awaiting Haul' : inBay(c) ? 'In Workshop' : c.ask&&!c.sold ? 'On Sale' : 'At Lot';
 function pcCars(){
   const rows = S.cars.map(c=>{
     const can = !parkProblem(c) && !c.sold && c!==driving && c!==cargo;
@@ -1064,7 +1331,7 @@ function setupLot(){
 
 /* ================= MENUS ================= */
 function openCars(){
-  show('cars','🚗 My Cars ('+S.cars.length+')', S.cars.length ? S.cars.map(c=>`<div class="item"><b>${CATALOG[c.model].name}</b> · ${inBay(c)?'Workshop':inArea(c.x,c.z)?'In your lot':'Parked outside'}<br>${stats(c)}<br>Paid ${money(c.paid)} · Value <b>${money(value(c))}</b>${c.sold?`<br><b style="color:#4ade80">SOLD — READY FOR DELIVERY</b> to ${HOUSES[c.sold.house].n} for ${money(c.sold.price)}`:c.dirt>40?'<br>⚠ Too dirty for buyers. Wash it first.':''}</div>`).join('') : '<div class="item">No cars yet. GPS to a market, garage or auction, then EXIT and walk up to a car.</div>');
+  show('cars','🚗 My Cars ('+S.cars.length+')', S.cars.length ? S.cars.map(c=>`<div class="item"><b>${CATALOG[c.model].name}</b>${c.legend?' ★ LEGENDARY':''} · ${c.haul?'OWNED — HAUL TO LOT':inBay(c)?'Workshop':inArea(c.x,c.z)?'In your lot':'Parked outside'}<br>${stats(c)}<br>Paid ${money(c.paid)} · Value <b>${money(value(c))}</b>${c.sold?`<br><b style="color:#4ade80">SOLD — READY FOR DELIVERY</b> to ${HOUSES[c.sold.house].n} for ${money(c.sold.price)}`:c.dirt>40?'<br>⚠ Too dirty for buyers. Wash it first.':''}</div>`).join('') : '<div class="item">No cars yet. GPS to a market, garage or auction, then EXIT and walk up to a car.</div>');
 }
 function openGps(){
   const list = Object.values(ZONES).map(z=>({n:z.name, x:z.x, z:z.z}));
@@ -1086,17 +1353,23 @@ function hits(x,z,r, self){
 }
 
 /* ================= RAMP LOADING / DELIVERY ================= */
-function lowerRamp(){ rampTarget = 1; sfx('ramp'); toast('Ramp lowered. ENTER the SOLD car and drive it up.'); }
+function lowerRamp(){ rampTarget = 1; sfx('ramp'); toast('Ramp lowered. Drive your car up, or winch it if the engine is too weak.'); }
 function lineUp(){ const p = fromTruckLocal(0,-12.5); P.x = p.x; P.z = p.z; P.h = T.h; P.v = 0; }
 function secureCargo(){
   cargo = driving; cargoObj = cargo.mesh;
   cargoObj.children.filter(o=>o.isSprite).forEach(o=>cargoObj.remove(o));
   truck.add(cargoObj); cargoObj.position.set(0,1.2,-1.6); cargoObj.rotation.set(0,0,0);
   driving = 'truck'; T.v = 0; rampTarget = 0; sfx('ramp');
-  dest = HOUSES[cargo.sold.house]; waypoint = null; routeDirty = true; releaseInputs(); toast('Car locked. Deliver to '+dest.n);
+  dest = cargo.sold ? HOUSES[cargo.sold.house] : homePoint(); waypoint = null; routeDirty = true; releaseInputs(); toast('Car locked. Deliver to '+dest.n);
 }
 function startUnload(){ unloading = true; unloadT = 0; rampTarget = 1; T.v = 0; sfx('ramp'); releaseInputs(); }
 function finishUnload(){
+  if (!cargo.sold){   // a purchase arriving home
+    const c = cargo, drop = fromTruckLocal(0,-12.6);
+    cargo = cargoObj = dest = null; unloading = false; rampTarget = 0;
+    Object.assign(c, freeSlot() || {x:drop.x, z:drop.z, h:T.h}); delete c.haul;
+    refreshCar(c); routeDirty = true; sfx('cash'); save(); toast(CATALOG[c.model].name+' is on your lot'); return;
+  }
   const price = cargo.sold.price, xp = 200+Math.round(price/1000);
   S.cash += price; S.xp += xp; sfx('cash'); toast(`Delivered! +${money(price)}  +${xp} XP`);
   S.cars = S.cars.filter(c=>c!==cargo);
@@ -1115,13 +1388,16 @@ function exitVehicle(){
   const s = Math.sin(v.h), c = Math.cos(v.h);
   const spot = tries.map(([x,z])=>({x:v.x+x*c+z*s, z:v.z-x*s+z*c})).find(p=>!hits(p.x,p.z,.35) && !truckHit(p.x,p.z,.3));
   if (!spot) return toast('No room to open the door');
-  if (car){ Object.assign(car, {x:P.x, z:P.z, h:P.h}); delete car.wait; driving = null; placeOwned(car); save(); }
+  if (car){ Object.assign(car, {x:P.x, z:P.z, h:P.h}); delete car.wait; driving = null; if (car.haul && carPoints(car).every(([x,z])=>inArea(x,z))){ delete car.haul; if (waypoint && waypoint.lot) waypoint = null; refreshCar(car); toast('Home! Car is on your lot.'); } else placeOwned(car); routeDirty = true; save(); }
   driving = null; T.v = 0; Object.assign(F, spot, {h:v.h, v:0}); hero.visible = true; releaseInputs(); sfx('tap');
 }
 function enterTruck(){ driving = 'truck'; hero.visible = false; T.v = 0; rampTarget = 0; releaseInputs(); }
 function enterCar(c){
+  if (c.engine<=25 && !inArea(c.x,c.z,30)) return toast('Engine too weak to drive. Lower the ramp and winch it on.');
+  if (c.haul){ waypoint = homePoint(); routeDirty = true; }
   dismiss(c.id); driving = c; Object.assign(P, {x:c.x, z:c.z, h:c.h, v:0, y:0}); hero.visible = false; job = null; wrench.visible = false; releaseInputs();
   if (c.sold && rampTarget<1) toast('Lower the truck ramp first, then drive up');
+  else if (c.haul) toast('Drive it home, or load it on your carrier');
 }
 function tow(c, x, z){ c.x = x; c.z = z; c.h = inBay(c)?Math.PI:Math.PI/2; dismiss(c.id); placeOwned(c); save(); sfx('ramp'); }
 
@@ -1132,11 +1408,12 @@ function nearby(){
   const list = [], add = (t,fn,cls='') => list.push([t,cls,fn]);
   if (unloading || job) return list;
   const sold = S.cars.find(c=>c.sold && c!==cargo), atHome = inArea(me().x, me().z, 30);
+  const pickupNear = S.cars.some(c=>c.haul && c!==cargo && Math.hypot(c.x-T.x,c.z-T.z)<40);
   if (driving==='truck'){
-    if (cargo){ if (Math.hypot(T.x-dest.x,T.z-dest.z)<11) add('📦 LOWER RAMP & UNLOAD', startUnload, 'g'); }
-    else if (sold && atHome && rampTarget<1) add('⬇ LOWER RAMP', lowerRamp, 'y');
+    if (cargo){ if (nearDest()) add('📦 LOWER RAMP & UNLOAD', startUnload, 'g'); }
+    else if (((sold && atHome) || pickupNear) && rampTarget<1) add('⬇ LOWER RAMP', lowerRamp, 'y');
   } else if (driving){
-    if (driving.sold && !cargo){
+    if (loadable(driving) && !cargo){
       const l = toTruckLocal(P.x,P.z), nearT = Math.hypot(P.x-T.x,P.z-T.z);
       if (rampTarget===1 && Math.abs(l.x)<.9 && l.z>-3 && l.z<1.5) add('🔒 LOCK CAR & DRIVE TRUCK', secureCargo, 'g');
       else if (rampTarget<1 && nearT<22) add('⬇ LOWER RAMP', lowerRamp, 'y');
@@ -1146,8 +1423,8 @@ function nearby(){
     const d = (x,z) => Math.hypot(F.x-x, F.z-z);
     if (truckHit(F.x,F.z,2)){
       add('🚚 ENTER TRUCK', enterTruck, 'on');
-      if (cargo){ if (d(dest.x,dest.z)<16) add('📦 LOWER RAMP & UNLOAD', ()=>{ enterTruck(); startUnload(); }, 'g'); }
-      else if (sold && rampTarget<1) add('⬇ LOWER RAMP', lowerRamp, 'y');
+      if (cargo){ if (dest.lot ? nearDest() : d(dest.x,dest.z)<16) add('📦 LOWER RAMP & UNLOAD', ()=>{ enterTruck(); startUnload(); }, 'g'); }
+      else if ((sold || pickupNear) && rampTarget<1) add('⬇ LOWER RAMP', lowerRamp, 'y');
       else if (rampTarget===1) add('⬆ Raise ramp', ()=>{ rampTarget = 0; sfx('ramp'); });
     }
     let car = null, best = 2.4;
@@ -1155,7 +1432,8 @@ function nearby(){
     if (car){
       add(`🚘 ENTER ${CATALOG[car.model].name}`, ()=>enterCar(car), 'on');
       if (!car.sold && inArea(car.x,car.z)){ const no = parkProblem(car); if (!inBay(car)) add(car.ask&&!no?'💲 PRICE '+money(car.ask):'💲 SET ASKING PRICE', ()=>no?toast(no):openPrice(car), 'y'); }
-      if (car.sold && !cargo && rampTarget<1 && Math.hypot(car.x-T.x,car.z-T.z)<50) add('⬇ LOWER RAMP', lowerRamp, 'y');
+      if (loadable(car) && !cargo && rampTarget<1 && Math.hypot(car.x-T.x,car.z-T.z)<50) add('⬇ LOWER RAMP', lowerRamp, 'y');
+      if (loadable(car) && car.engine<=25 && !cargo && rampT>.95 && Math.hypot(car.x-T.x,car.z-T.z)<30) add('⛓ WINCH ONTO CARRIER', ()=>{ dismiss(car.id); driving = car; hero.visible = false; secureCargo(); }, 'g');
       if (inBay(car)){
         add('💦 SPRAY WASH $300', ()=>car.dirt<1?toast('Already clean'):startJob('wash',car,300), 'g');
         add('🛠 REPAIR', ()=>repairCost(car)<=0?toast('Already 100%'):startJob('repair',car,repairCost(car)), 'y');
@@ -1173,9 +1451,13 @@ function nearby(){
     let near = null, nd = 2.4;                      // walk up to any waiting customer
     Object.values(buyers).forEach(b=>{ const q = d(b.p.position.x, b.p.position.z); if (b.state==='wait' && q<nd){ near = b; nd = q; } });
     if (near) add('💬 TALK TO '+near.name.toUpperCase(), ()=>openBuyer(near.key), 'g');
+    if (d(STAGE.x,STAGE.z)<11){
+      if (auctionOpen() || S.auc.slots.some(s=>s.state==='live'||s.state==='reveal')) add('🔨 MYSTERY AUCTION', openAuction, 'y');
+      else add('🌙 AUCTION OPENS 7 PM', ()=>toast('Come back at 7 PM, or use the Auction Gate'));
+    }
+    if (!auctionOpen() && d(GATE.x,GATE.z)<5) add('🚪 AUCTION GATE: OPEN SALE NOW', ()=>{ S.gateDay = S.day; save(); sfx('ramp'); toast('The Auction Gate is open. Walk to the stage.'); }, 'g');
     spots.filter(o=>o.car).forEach(o=>{
       if (o.zone!=='auction' && inRect(F.x,F.z,o,2.7,4.4)) add(`🔍 INSPECT ${CATALOG[o.car.model].name}`, ()=>openSeller(o), 'on');
-      if (o.zone==='auction' && d(STAGE.x,STAGE.z)<11) add(`🔨 BID ${CATALOG[o.car.model].name}`, ()=>startAuction(o), 'y');
     });
   }
   return list;
@@ -1211,7 +1493,7 @@ dots.frustumCulled = false; scene.add(dots);
 const beacon = mesh(new THREE.CylinderGeometry(3,3,24,28,1,true), new THREE.MeshBasicMaterial({color:lin('#fbbf24'), transparent:true, opacity:.22, side:THREE.DoubleSide, depthWrite:false}), 0,12,0, scene,false);
 function goal(){
   if (dest) return dest;
-  if (driving && driving!=='truck' && driving.sold && !cargo) return Object.assign(fromTruckLocal(0,-10), {ramp:true});
+  if (driving && driving!=='truck' && !cargo && (driving.sold || (driving.haul && rampTarget===1 && Math.hypot(P.x-T.x,P.z-T.z)<30))) return Object.assign(fromTruckLocal(0,-10), {ramp:true});
   return waypoint;
 }
 function updateRoute(){
@@ -1381,8 +1663,7 @@ function update(dt){
 function ambient(dt){
   truck.position.set(T.x,0,T.z); truck.rotation.y = T.h;
   rampT += Math.max(-dt*1.2, Math.min(dt*1.2, rampTarget-rampT)); ramp.rotation.x = rampUp+(rampDown-rampUp)*rampT;
-  stage.rotation.y += dt*.25;
-  spots.forEach(o=>{ if (!o.car){ o.wait -= dt; if (o.wait<=0 && Math.hypot(me().x-o.x,me().z-o.z)>12) fillSpot(o); } });
+  spots.forEach(o=>{ if (!o.car){ o.wait -= dt; if (o.wait<=0 && !spotTaken(o) && Math.hypot(me().x-o.x,me().z-o.z)>12) fillSpot(o); } });
   [...sellers, ...bidders].forEach(p=>{
     const u = p.userData, f = me(), dx = f.x-p.position.x, dz = f.z-p.position.z;
     if (Math.hypot(dx,dz)<14) p.rotation.y = Math.atan2(dx,dz);
@@ -1418,6 +1699,7 @@ function updateHud(){
   else if (sold) msg = rampTarget<1 ? 'SOLD! At your dealership, LOWER the truck ramp.' : 'ENTER the SOLD car, go behind the truck and drive up the ramp.';
   else if (Object.values(buyers).some(b=>b.state==='wait')) msg = 'Customers are waiting. EXIT, walk up to one and talk.';
   else if (!driving && inOffice(F.x,F.z)) msg = 'Office: walk to the desk for the PC, or to the bed to sleep.';
+  else if (S.cars.some(c=>c.haul)) msg = 'OWNED — HAUL TO LOT. Bring your carrier, or drive it back if engine is above 25%.';
   else if (S.cars.some(c=>c.dirt>40)) msg = 'At home: EXIT, walk to your car, tow it to the workshop and wash it.';
   else if (S.cars.some(c=>listed(c))) msg = 'Listed! Customers will walk in one by one.';
   else if (S.cars.length) msg = 'Park a clean car in your lot, walk to it and set your asking price.';
@@ -1431,7 +1713,7 @@ function drawMap(){
   ROADS.forEach(v=>{ g.beginPath(); g.moveTo(X(v),X(-110)); g.lineTo(X(v),X(110)); g.moveTo(X(-110),X(v)); g.lineTo(X(110),X(v)); g.stroke(); });
   Object.values(ZONES).forEach(z=>{ g.fillStyle = z.c; g.fillRect(X(z.x)-8,X(z.z)-8,16,16); });
   if (routePts.length){ g.strokeStyle = '#ffc21a'; g.lineWidth = 6; g.beginPath(); routePts.forEach((p,i)=>g[i?'lineTo':'moveTo'](X(p.x),X(p.z))); g.stroke(); }
-  S.cars.filter(c=>c.sold && c!==cargo).forEach(c=>{ const p = posOf(c); dot(p,'#000',11); dot(p,'#ffc21a',8); });
+  S.cars.filter(c=>loadable(c) && c!==cargo).forEach(c=>{ const p = posOf(c); dot(p,'#000',11); dot(p,'#ffc21a',8); });
   if (dest){ dot(dest,'#000',13); dot(dest,'#ffc21a',10); }
   dot(T,'#38bdf8',7);
   const m = me(); g.save(); g.translate(X(m.x),X(m.z)); g.rotate(-m.h); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0,13); g.lineTo(-8,-8); g.lineTo(8,-8); g.fill(); g.restore();
@@ -1475,19 +1757,20 @@ function loop(now){
   if (running){
     if (!modalOpen){ update(dt); advanceClock(dt*MIN_PER_SEC); if ((saveT += dt)>10){ saveT = 0; save(); } }
     ambient(dt); tickJob(dt); tickBuyers(dt);
-    if (modalOpen==='auction') tickAuction(dt);
+    tickAuction(dt);
     routeTimer -= dt; if (routeDirty || routeTimer<=0){ updateRoute(); routeDirty = false; routeTimer = .4; }
     if (waypoint && Math.hypot(me().x-waypoint.x,me().z-waypoint.z)<14){ waypoint = null; routeDirty = true; }
     hudT -= dt; if (hudT<=0){ hudT = .12; updateHud(); drawMap(); }
-    if (!S.cars.length && S.cash<40000){ S.cash = 60000; save(); toast('Bank grant: cash topped up to $60,000'); }
+    if (!S.cars.length && S.cash<5000){ S.cash = 12000; save(); toast('Bank grant: cash topped up to $12,000'); }
     if (engGain){ const v = driving?Math.abs(me().v):0; engOsc.frequency.value = 48+v*4.5; engGain.gain.value = soundOn && driving && !modalOpen ? .025+Math.min(.03,v*.002) : 0; }
   }
   updateCamera(dt);
   renderer.render(scene, camera);
 }
 setupLot();
-spots.forEach((o,i)=>fillSpot(o, o.zone==='market'?[o.models[0]]:o.zone==='auction'?[i%2?'gp01':'sf90']:undefined));
+spots.forEach(o=>{ if (spotTaken(o)){ o.wait = 0; return; } fillSpot(o, o.zone==='market'?[o.models[0]]:undefined); });
 S.cars.forEach(refreshCar);
+ensureAuction(); syncStage(); showLights.visible = auctionOpen();
 truck.position.set(T.x,0,T.z); truck.rotation.y = T.h; ramp.rotation.x = rampUp;
 setQuality(0); updateCamera(1); requestAnimationFrame(loop);
 
