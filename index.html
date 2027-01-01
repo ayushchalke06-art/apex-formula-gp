@@ -111,7 +111,7 @@ canvas#game{width:100vw;height:100vh;height:100dvh;touch-action:none}
     <span class="pill" id="clock"></span><span class="pill" id="cash"></span><span class="pill" id="xp"></span><span id="sp"></span>
     <button id="bGps">🗺 GPS</button><button id="bGar">🚗 Cars</button>
     <button id="bCam">🎥 Chase</button><button id="bAuto">Auto-Gas: OFF</button>
-    <button id="bQ"></button><button id="bSnd">🔊</button>
+    <button id="bBlur">💨 Blur: ON</button><button id="bQ"></button><button id="bSnd">🔊</button>
   </div>
   <div id="banner"></div>
   <canvas id="map" width="248" height="248"></canvas>
@@ -2481,6 +2481,95 @@ function drawMap(){
   const m = me(); g.save(); g.translate(X(m.x),Y(m.z)); g.rotate(-m.h); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0,13); g.lineTo(-8,-8); g.lineTo(8,-8); g.fill(); g.restore();
 }
 
+/* ================= PER-OBJECT MOTION BLUR ================= */
+// The world is reprojected from last frame's camera and smeared along that motion.
+// The vehicle you drive is drawn into its own depth mask, so it is never blurred or smeared into the background.
+const MB = (function(){
+  const ok = renderer.capabilities.isWebGL2;                 // older phones simply render without blur
+  const SHUTTER = 1/35, MAX_LEN = .045, TAPS = [6,8,12];     // blur length in seconds, cap in screen widths, samples per quality
+  let on = true; try { on = localStorage.getItem('apexBlur')!=='0'; } catch(e){}
+  const VP = new THREE.Matrix4(), prevVP = new THREE.Matrix4(), lastCam = new THREE.Vector3(), size = new THREE.Vector2();
+  let colorRT = null, maskRT = null;
+  const maskMat = new THREE.MeshBasicMaterial({colorWrite:false, side:THREE.DoubleSide});
+  const mat = new THREE.ShaderMaterial({
+    depthTest:false, depthWrite:false,
+    uniforms:{tColor:{value:null}, tDepth:{value:null}, tCar:{value:null}, invVP:{value:new THREE.Matrix4()}, prevVP:{value:prevVP},
+      texel:{value:new THREE.Vector2()}, scale:{value:0}, maxLen:{value:MAX_LEN}, taps:{value:6}},
+    vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader:`
+      precision highp float;
+      uniform sampler2D tColor, tDepth, tCar; uniform mat4 invVP, prevVP; uniform vec2 texel; uniform float scale, maxLen; uniform int taps;
+      varying vec2 vUv;
+      bool isCar(vec2 uv){ float c = texture2D(tCar, uv).x; return c<1.0 && c<=texture2D(tDepth, uv).x+0.00015; }
+      void main(){
+        vec4 base = texture2D(tColor, vUv);
+        gl_FragColor = base;
+        if (isCar(vUv) || isCar(vUv+vec2(texel.x,0.0)) || isCar(vUv-vec2(texel.x,0.0)) || isCar(vUv+vec2(0.0,texel.y)) || isCar(vUv-vec2(0.0,texel.y))) return;
+        vec4 w = invVP * vec4(vec3(vUv, texture2D(tDepth, vUv).x)*2.0-1.0, 1.0);
+        vec4 q = prevVP * vec4(w.xyz/w.w, 1.0);
+        if (q.w<=0.0) return;
+        vec2 vel = (vUv - (q.xy/q.w*0.5+0.5)) * scale;
+        float len = length(vel);
+        if (len<texel.x) return;
+        if (len>maxLen) vel *= maxLen/len;
+        float jitter = fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        vec3 sum = base.rgb; float n = 1.0;
+        for (int i=0;i<12;i++){
+          if (i>=taps) break;
+          vec2 uv = clamp(vUv + vel*((float(i)+0.5+jitter)/float(taps) - 0.5), vec2(0.0), vec2(1.0));
+          if (isCar(uv)) continue;          // no car-coloured ghosts on the road
+          sum += texture2D(tColor, uv).rgb; n += 1.0;
+        }
+        gl_FragColor = vec4(sum/n, 1.0);
+      }`
+  });
+  const quadScene = new THREE.Scene(), quadCam = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), mat); quad.frustumCulled = false; quadScene.add(quad);
+  function targets(){
+    renderer.getDrawingBufferSize(size);
+    const w = size.x, h = size.y;
+    if (!colorRT){
+      const opts = () => ({minFilter:THREE.LinearFilter, magFilter:THREE.LinearFilter, depthTexture:new THREE.DepthTexture(w, h, THREE.UnsignedIntType)});
+      colorRT = new THREE.WebGLMultisampleRenderTarget(w, h, opts()); colorRT.samples = 4;   // keeps edges as smooth as before
+      colorRT.texture.encoding = renderer.outputEncoding;
+      maskRT = new THREE.WebGLRenderTarget(w, h, opts());
+    } else if (colorRT.width!==w || colorRT.height!==h){ colorRT.setSize(w,h); maskRT.setSize(w,h); }
+    mat.uniforms.texel.value.set(1/w, 1/h);
+  }
+  function drawMask(vehicle){
+    const parts = []; vehicle.traverse(o=>{ if (o.isMesh){ o.layers.enable(1); parts.push(o); } });
+    const bg = scene.background;
+    scene.background = null; scene.overrideMaterial = maskMat; camera.layers.set(1); renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(maskRT); renderer.render(scene, camera);
+    scene.background = bg; scene.overrideMaterial = null; camera.layers.set(0); renderer.shadowMap.autoUpdate = true;
+    parts.forEach(o=>o.layers.disable(1));
+  }
+  function label(){ $('bBlur').textContent = '💨 Blur: '+(on?'ON':'OFF'); $('bBlur').style.display = ok?'':'none'; }
+  $('bBlur').onclick = ()=>{ on = !on; try { localStorage.setItem('apexBlur', on?'1':'0'); } catch(e){} label(); };
+  label();
+  return {
+    render(dt){
+      camera.updateMatrixWorld();
+      VP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const jumped = camera.position.distanceTo(lastCam)>4;   // teleport or camera switch: do not smear across it
+      let k = 0;
+      if (ok && on && running && !modalOpen && driving && !jumped){
+        k = Math.max(0, Math.min(1, (Math.abs(me().v)-3)/11)); k = k*k*(3-2*k);   // fades in from about 11 to 50 km/h
+      }
+      if (k>0){
+        targets();
+        renderer.setRenderTarget(colorRT); renderer.render(scene, camera);
+        drawMask(driving==='truck' ? truck : driving.mesh);
+        const u = mat.uniforms;
+        u.tColor.value = colorRT.texture; u.tDepth.value = colorRT.depthTexture; u.tCar.value = maskRT.depthTexture;
+        u.invVP.value.copy(VP).invert(); u.scale.value = k*SHUTTER/dt; u.taps.value = TAPS[quality];
+        renderer.setRenderTarget(null); renderer.render(quadScene, quadCam);
+      } else renderer.render(scene, camera);
+      prevVP.copy(VP); lastCam.copy(camera.position);
+    }
+  };
+})();
+
 /* ================= CAMERA & LOOP ================= */
 const camPos = new THREE.Vector3(10,10,10), look = new THREE.Vector3(), want = new THREE.Vector3(), at = new THREE.Vector3();
 function updateCamera(dt){
@@ -2527,7 +2616,7 @@ function loop(now){
     if (engGain){ const v = driving?Math.abs(me().v):0; engOsc.frequency.value = 48+v*4.5; engGain.gain.value = soundOn && driving && !modalOpen ? .025+Math.min(.03,v*.002) : 0; }
   }
   updateCamera(dt);
-  renderer.render(scene, camera);
+  MB.render(dt);
 }
 setupLot(); applyLands();
 spots.forEach(o=>{ if (spotTaken(o)){ o.wait = 0; return; } fillSpot(o, o.zone==='market'?[o.models[0]]:undefined); });
