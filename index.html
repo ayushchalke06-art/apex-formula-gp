@@ -194,14 +194,40 @@ function value(c){
 
 /* ================= AUDIO ================= */
 let AC = null, soundOn = true, engOsc = null, engGain = null;
+// [wave A, wave B, B pitch ratio, idle Hz, rev Hz, filter Hz, filter rise, Q, pulse Hz, pulse depth, volume]
+const ENGINES = {
+  std:    ['sawtooth','sawtooth',1.005, 48, 99, 340,   0, 1,  0,  0,  1],   // R8, GT, 911-S, truck
+  f1:     ['sawtooth','square',  2,    170,520,1600,3200, 3,  0,  0, .6],   // high-RPM scream
+  v8:     ['sawtooth','square',  .5,    52, 75, 260, 450, 5, 22, .6, 1.3],  // deep growl
+  v12:    ['triangle','sawtooth',1.5,  105,230, 600,1100, 1,  0,  0,  1],   // smooth purr
+  vintage:['square',  'sawtooth',.5,    36, 42, 420, 150, 2,  7, .9, .9]    // chug
+};
+const ENGINE_OF = {gp01:'f1', v10:'f1', jesko:'f1', amr:'v8', rs:'v8', urus:'v8', gt65:'v8', royal:'v12', chiron:'v12', gemera:'v12', sf90:'v12', c35:'vintage'};
+let eng = null;
 function initAudio(){
   if (AC) return;
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)();
-    engOsc = AC.createOscillator(); engOsc.type = 'sawtooth'; engGain = AC.createGain(); engGain.gain.value = 0;
-    const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 340;
-    engOsc.connect(f); f.connect(engGain); engGain.connect(AC.destination); engOsc.start(); AC.resume();
+    const a = AC.createOscillator(), b = AC.createOscillator(), lfo = AC.createOscillator();
+    const mix = AC.createGain(), f = AC.createBiquadFilter(), amp = AC.createGain(), lfoAmt = AC.createGain();
+    engGain = AC.createGain(); engGain.gain.value = 0; mix.gain.value = .5; lfoAmt.gain.value = 0; f.type = 'lowpass';
+    a.connect(f); b.connect(mix); mix.connect(f); f.connect(amp); amp.connect(engGain); engGain.connect(AC.destination);
+    lfo.connect(lfoAmt); lfoAmt.connect(amp.gain);
+    a.start(); b.start(); lfo.start(); AC.resume();
+    eng = {a, b, lfo, f, amp, lfoAmt, key:''};
   } catch(e){ AC = null; }
+}
+function tickEngine(){
+  if (!eng) return;
+  const v = driving ? Math.abs(me().v) : 0;
+  const key = driving && driving!=='truck' ? ENGINE_OF[driving.model]||'std' : 'std';
+  const [wa,wb,ratio,idle,rev,cut,rise,q,pulse,depth,vol] = ENGINES[key];
+  if (eng.key!==key){ eng.key = key; eng.a.type = wa; eng.b.type = wb; eng.f.Q.value = q; eng.amp.gain.value = 1-depth/2; eng.lfoAmt.gain.value = depth/2; }
+  const k = Math.min(1, v/22), gear = v>.01 ? ((v-.01)%5.5)/5.5 : 0;   // fake gear shifts
+  const r = key==='std'||key==='vintage' ? k : .4*k+.6*gear, hz = idle+rev*r;
+  eng.a.frequency.value = hz; eng.b.frequency.value = hz*ratio; eng.f.frequency.value = cut+rise*r;
+  eng.lfo.frequency.value = pulse*(1+k);
+  engGain.gain.value = soundOn && driving && !modalOpen ? (.025+Math.min(.03,v*.002))*vol : 0;
 }
 function sfx(type){
   if (!AC || !soundOn) return;
@@ -1490,7 +1516,7 @@ function openSeller(o){
 }
 
 /* ================= MYSTERY NIGHT AUCTION ================= */
-const AUC_OPEN = 1140, BID_TIME = 10, REVEAL_TIME = 1.8, LEGEND_ODDS = .015, JESKO_ODDS = .01;   // 19:00, seconds, seconds, per slot
+const AUC_OPEN = 1140, BID_TIME = 10, REVEAL_TIME = 1.8, LEGEND_ODDS = .11, JESKO_ODDS = .04;   // 19:00, seconds, seconds, per slot (15% combined, starts with the next night's lots)
 const SLOT_X = [4.5,1.5,-1.5,-4.5];                  // lot 1 is on the bidder's left
 const GATE = {x:-40, z:27};
 const aucViews = [];                                 // 3D objects for each slot (never saved)
@@ -2051,16 +2077,49 @@ function teleport(q){
   camPos.set(s.x-Math.sin(s.h)*12, 7, s.z-Math.cos(s.h)*12); look.set(s.x,1,s.z);
   waypoint = null; routeDirty = true; ctxSig = ''; hudT = 0; sfx('tap'); closeModal(); toast('Arrived: '+q.n);
 }
-function openGps(){
-  const html = destinations().map(q=>{
-    const open = owns(q.land), dist = Math.round(Math.hypot(q.x-me().x, q.z-me().z));
-    const go = (point) => ()=>{ waypoint = point; routeDirty = true; closeModal(); toast('Follow the golden line'); };
-    const gate = q.land && LANDS[q.land].gate;
-    return `<div class="item"><b>${open?'📍':'🔒'} ${q.n}</b> · ${dist} m${open?'':' · LOCKED '+LANDS[q.land].tag}<div class="row">${open
-      ? btn('🗺 Waypoint', go({n:q.n, x:q.x, z:q.z})) + btn('⚡ Teleport', ()=>teleport(q), 'g')
+const MAP = {x0:-340, z0:-320, w:670, h:550};   // world area shown on the 2D map
+function openGps(sel){
+  const q = sel && sel.n ? sel : null;          // the GPS button passes a click event
+  let panel = '<div class="item">Tap a pin to teleport, or tap open ground for a waypoint.</div>';
+  if (q){
+    const open = owns(q.land), gate = q.land && LANDS[q.land].gate;
+    const go = p => ()=>{ waypoint = p; routeDirty = true; closeModal(); toast('Follow the golden line'); };
+    panel = `<div class="item"><b>${open?'📍':'🔒'} ${q.n}</b> · ${Math.round(Math.hypot(q.x-me().x, q.z-me().z))} m${open?'':' · LOCKED '+LANDS[q.land].tag}<div class="row">${open
+      ? (q.h===undefined ? '' : btn('⚡ Teleport', ()=>teleport(q), 'g')) + btn('🗺 Waypoint', go({n:q.n, x:q.x, z:q.z}))
       : btn('🗺 Route to barrier', go({n:q.n, x:gate.x*.94, z:gate.z*.94}))}</div></div>`;
-  }).join('');
-  show('gps','🗺 Apex Dubai GPS', html+'<div class="item">Buy new lands at the office PC → Dubai Lands.</div>');
+  }
+  show('gps','🗺 Apex Dubai Map', panel+`<canvas id="dmap" width="${MAP.w}" height="${MAP.h}" style="display:block;width:100%;margin-top:8px;border-radius:12px;background:#0e4a6e;touch-action:manipulation"></canvas>`);
+
+  const cv = $('dmap'), g = cv.getContext('2d'), X = x => x-MAP.x0, Z = z => z-MAP.z0;
+  const area = (x0,x1,z0,z1,col) => { g.fillStyle = col; g.fillRect(X(x0),Z(z0),x1-x0,z1-z0); };
+  const disc = (x,z,r,col) => { g.fillStyle = col; g.beginPath(); g.arc(X(x),Z(z),r,0,7); g.fill(); };
+  const text = (t,x,z,col) => { g.font = '800 19px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 5; g.lineJoin = 'round'; g.strokeStyle = '#000'; g.strokeText(t,X(x),Z(z)); g.fillStyle = col; g.fillText(t,X(x),Z(z)); };
+  const line = (pts,col,w) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); pts.forEach(([x,z],i)=>g[i?'lineTo':'moveTo'](X(x),Z(z))); g.stroke(); };
+  const land = n => S.lands[n] ? LANDS[n].c+'aa' : '#475569';
+  area(-150,150,-150,150,'#8a7a52'); area(-170,250,160,230,'#334155');
+  area(150,292,-70,70,land(2)); area(-125,125,-312,-160,land(3)); disc(ISLE.x,ISLE.z,ISLE.r,land(4));
+  ROADS.forEach(v=>{ line([[v,-110],[v,110]],'#374151',9); line([[-110,v],[110,v]],'#374151',9); });
+  [[[110,0],[226,0]], [[0,-110],[0,-262]], [[-110,0],[-242,0]]].forEach(p=>line(p,'#374151',9));
+  if (routePts.length) line(routePts.map(p=>[p.x,p.z]),'#ffc21a',5);
+  [[2,'BEACH & MARINA',222,-45],[3,'AIRFIELD',0,-270],[4,'LAUNCH ISLE',-255,-68]].forEach(([n,t,x,z])=>text((S.lands[n]?'':'🔒 ')+t,x,z,LANDS[n].c));
+  const names = ['SHOWROOM','MARKET','GARAGES','AUCTION','MARINA','HANGARS','LAUNCHPAD'], off = [[30,30],[22,-28],[-25,-28],[-30,30]];   // label offsets
+  destinations().forEach((d,i)=>{
+    if (q && q.n===d.n) disc(d.x,d.z,19,'#fff');
+    disc(d.x,d.z,14, owns(d.land) ? '#22c55e' : '#ef4444');
+    const [ox,oz] = off[i] || [0,29]; text(owns(d.land) ? names[i] : LANDS[d.land].tag, d.x+ox, d.z+oz, '#fff');
+  });
+  if (waypoint) disc(waypoint.x,waypoint.z,9,'#ffc21a');
+  if (q && q.h===undefined) disc(q.x,q.z,10,'#fff');
+  const m = me(); g.save(); g.translate(X(m.x),Z(m.z)); g.rotate(-m.h);   // you: blue arrow
+  g.fillStyle = '#38bdf8'; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.moveTo(0,21); g.lineTo(-13,-13); g.lineTo(0,-6); g.lineTo(13,-13); g.closePath(); g.fill(); g.stroke(); g.restore();
+
+  cv.onclick = e=>{
+    const r = cv.getBoundingClientRect(), x = MAP.x0+(e.clientX-r.left)*MAP.w/r.width, z = MAP.z0+(e.clientY-r.top)*MAP.h/r.height;
+    const far = p => Math.hypot(p.x-x, p.z-z), near = destinations().sort((a,b)=>far(a)-far(b))[0];
+    if (far(near)<38) return openGps(near);
+    if (!walkable(x,z,1)) return toast('Locked or water. Tap a pin or open ground.');
+    openGps({n:'Map pin', x, z});
+  };
 }
 
 /* ================= GEOMETRY / COLLISION ================= */
@@ -2613,7 +2672,7 @@ function loop(now){
     if (waypoint && Math.hypot(me().x-waypoint.x,me().z-waypoint.z)<14){ waypoint = null; routeDirty = true; }
     hudT -= dt; if (hudT<=0){ hudT = .12; updateHud(); drawMap(); }
     if (!S.cars.length && S.cash<5000){ S.cash = 12000; save(); toast('Bank grant: cash topped up to $12,000'); }
-    if (engGain){ const v = driving?Math.abs(me().v):0; engOsc.frequency.value = 48+v*4.5; engGain.gain.value = soundOn && driving && !modalOpen ? .025+Math.min(.03,v*.002) : 0; }
+    tickEngine();
   }
   updateCamera(dt);
   MB.render(dt);
